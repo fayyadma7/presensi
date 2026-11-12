@@ -192,6 +192,108 @@ export type Database = {
           },
         ]
       }
+      pkl_attendance: {
+        Row: {
+          created_at: string | null
+          date: string
+          device_fingerprint: string | null
+          id: string
+          location_lat: number | null
+          location_lng: number | null
+          log: Json | null
+          masuk_status: string | null
+          masuk_time: string | null
+          pulang_status: string | null
+          pulang_time: string | null
+          recorded_by: string | null
+          student_id: string
+          teacher_id: string | null
+        }
+        Insert: {
+          created_at?: string | null
+          date?: string
+          device_fingerprint?: string | null
+          id?: string
+          location_lat?: number | null
+          location_lng?: number | null
+          log?: Json | null
+          masuk_status?: string | null
+          masuk_time?: string | null
+          pulang_status?: string | null
+          pulang_time?: string | null
+          recorded_by?: string | null
+          student_id: string
+          teacher_id?: string | null
+        }
+        Update: {
+          created_at?: string | null
+          date?: string
+          device_fingerprint?: string | null
+          id?: string
+          location_lat?: number | null
+          location_lng?: number | null
+          log?: Json | null
+          masuk_status?: string | null
+          masuk_time?: string | null
+          pulang_status?: string | null
+          pulang_time?: string | null
+          recorded_by?: string | null
+          student_id?: string
+          teacher_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pkl_attendance_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pkl_attendance_teacher_id_fkey"
+            columns: ["teacher_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pkl_students: {
+        Row: {
+          created_at: string | null
+          id: string
+          student_id: string
+          teacher_id: string
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string
+          student_id: string
+          teacher_id: string
+        }
+        Update: {
+          created_at?: string | null
+          id?: string
+          student_id?: string
+          teacher_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pkl_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pkl_students_teacher_id_fkey"
+            columns: ["teacher_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       settings: {
         Row: {
           key: string
@@ -454,6 +556,7 @@ export type Database = {
       users: {
         Row: {
           created_at: string | null
+          deleted_at: string | null
           email: string
           id: string
           name: string
@@ -461,6 +564,7 @@ export type Database = {
         }
         Insert: {
           created_at?: string | null
+          deleted_at?: string | null
           email: string
           id: string
           name: string
@@ -468,6 +572,7 @@ export type Database = {
         }
         Update: {
           created_at?: string | null
+          deleted_at?: string | null
           email?: string
           id?: string
           name?: string

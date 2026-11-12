@@ -96,7 +96,8 @@ export default function TeachersPage() {
     let query = supabase
       .from("users")
       .select("id, email, name, role", { count: "exact" })
-      .neq("role", "siswa");
+      .neq("role", "siswa")
+      .is("deleted_at", null);
     if (debouncedSearch) {
       const escapedSearch = debouncedSearch.replaceAll(",", " ");
       query = query.or(`name.ilike.%${escapedSearch}%,email.ilike.%${escapedSearch}%`);
@@ -134,7 +135,10 @@ export default function TeachersPage() {
       });
       const data = await res.json();
       if (!res.ok) { setFormError(data.error); toast.error("Gagal menyimpan data."); return; }
-      await supabase.from("users").insert({ id: data.userId, email: form.email, name: form.name, role: form.role });
+      await supabase.from("users").upsert(
+        { id: data.userId, email: form.email, name: form.name, role: form.role, deleted_at: null },
+        { onConflict: "id" }
+      );
     }
     const wasEditing = !!editingTeacher;
     setDialogOpen(false); setEditingTeacher(null); setForm({ email: "", name: "", role: "guru", password: "" }); fetchTeachers();
@@ -184,7 +188,7 @@ export default function TeachersPage() {
     setExporting(true);
     try {
       const XLSX = await import("xlsx");
-      const { data: users } = await supabase.from("users").select("email, name, role").order("name");
+      const { data: users } = await supabase.from("users").select("email, name, role").is("deleted_at", null).order("name");
       if (!users) { toast.error("Gagal mengambil data."); return; }
 
       const rows = users.map((u: { email: string; name: string; role: string }, i: number) => ({

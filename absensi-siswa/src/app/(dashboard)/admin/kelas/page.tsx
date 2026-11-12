@@ -127,7 +127,7 @@ export default function KelasManagePage() {
     const [classRes, majorRes, teacherRes] = await Promise.all([
       supabase.from("classes").select("*, majors(name), users(name)").order("name"),
       supabase.from("majors").select("id, name").order("name"),
-      supabase.from("users").select("id, name").eq("role", "guru").order("name"),
+      supabase.from("users").select("id, name").eq("role", "guru").is("deleted_at", null).order("name"),
     ]);
     setClasses(classRes.data || []);
     setMajors(majorRes.data || []);

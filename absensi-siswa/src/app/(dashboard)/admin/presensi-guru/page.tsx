@@ -175,6 +175,7 @@ export default function AdminPresensiGuruPage() {
       .from("users")
       .select("id, name, email, role")
       .eq("role", "guru")
+      .is("deleted_at", null)
       .order("name");
 
     if (!usersData) { setRecapData([]); setLoading(false); return; }
@@ -320,6 +321,7 @@ export default function AdminPresensiGuruPage() {
         .from("users")
         .select("id, name, email")
         .eq("role", "guru")
+        .is("deleted_at", null)
         .order("name");
 
       if (!usersData || usersData.length === 0) { setExporting(false); return; }

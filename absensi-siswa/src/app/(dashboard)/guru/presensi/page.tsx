@@ -24,6 +24,9 @@ import {
   FileText,
   RefreshCw,
   ArrowUpDown,
+  Search,
+  X,
+  Briefcase,
 } from "lucide-react";
 import { getCurrentPosition, isWithinSchool } from "@/lib/geofencing";
 import { getDeviceFingerprint } from "@/lib/device";
@@ -51,6 +54,14 @@ interface Student {
   nis: string;
   name: string;
 }
+
+/* Tab Mapel disembunyikan sementara (kode tetap dipertahankan).
+   Ubah ke true untuk menampilkan kembali tab Mapel. */
+const SHOW_MAPEL_TAB = false;
+
+/* ============================================================
+   Pencarian siswa (tab Siswa khusus wali kelas)
+   ============================================================ */
 
 interface TeacherAttendanceRecord {
   id: string;
@@ -80,6 +91,7 @@ interface ScheduleJoinRow {
 }
 
 import { SubjectAttendanceModal } from "@/components/SubjectAttendanceModal";
+import { PklAttendanceTab } from "@/components/PklAttendanceTab";
 
 interface Class {
   id: string;
@@ -334,6 +346,7 @@ export default function GuruPresensiPage() {
   const [holidayName, setHolidayName] = useState<string | null>(null);
   const [sortField, setSortField] = useState<"nis" | "name" | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [studentSearch, setStudentSearch] = useState("");
 
   const [todayRecord, setTodayRecord] = useState<TeacherAttendanceRecord | null>(null);
   const [markingMasuk, setMarkingMasuk] = useState(false);
@@ -378,6 +391,9 @@ export default function GuruPresensiPage() {
 
   useEffect(() => {
     if (userRole === "guru" && !isWaliKelas && tab === "siswa") {
+      router.replace("/guru/presensi?tab=harian");
+    }
+    if (!SHOW_MAPEL_TAB && tab === "mapel") {
       router.replace("/guru/presensi?tab=harian");
     }
   }, [userRole, isWaliKelas, tab, router]);
@@ -427,7 +443,7 @@ export default function GuruPresensiPage() {
       const { data: teacherAtt } = attResult;
       setTodayRecord(teacherAtt);
 
-      if (tab === "mapel") {
+      if (SHOW_MAPEL_TAB && tab === "mapel") {
         await fetchTodaySchedules(fetchedHolidays);
       }
 
@@ -440,7 +456,7 @@ export default function GuruPresensiPage() {
     if (tab === "siswa" && selectedClass && settings) {
       fetchStudents();
     }
-    if (tab === "mapel") {
+    if (SHOW_MAPEL_TAB && tab === "mapel") {
       fetchTodaySchedules(holidays.length > 0 ? holidays : undefined);
     }
   }, [selectedClass, settings, tab]);
@@ -751,16 +767,6 @@ export default function GuruPresensiPage() {
     setSchedules(mapped);
   }
 
-  function getAutoStatus(): string {
-    if (!settings || settings.auto_late !== "true") return "hadir";
-    const now = new Date();
-    const currentTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    if (presenceType === "berangkat") {
-      if (currentTime > settings.late_threshold) return "terlambat";
-    }
-    return "hadir";
-  }
-
   const markAttendance = useCallback(
     async (studentId: string, status: string) => {
       if (!todayIsSchoolDay) {
@@ -896,11 +902,24 @@ export default function GuruPresensiPage() {
     });
   }, [students, sortField, sortDir]);
 
+  const filteredStudents = useMemo(() => {
+    const tokens = studentSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return sortedStudents;
+    return sortedStudents.filter((student) => {
+      const haystack = `${student.name} ${student.nis}`.toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }, [sortedStudents, studentSearch]);
+
+  function resetStudentFilter() {
+    setStudentSearch("");
+  }
+
   return (
     <>
       <div className="space-y-6">
         {/* Holiday Banner */}
-        {!todayIsSchoolDay && (
+        {!todayIsSchoolDay && visibleTab !== "pkl" && (
           <div className="clay-card p-6 border-2 border-amber-200 bg-amber-50">
             <div className="flex items-center gap-3">
               <div className="p-3 bg-amber-100 rounded-2xl">
@@ -931,10 +950,10 @@ export default function GuruPresensiPage() {
         )}
 
         {/* Tab Bar */}
-        <div className="clay-card p-1.5 flex gap-1 max-w-sm">
+        <div className="clay-card p-1.5 flex gap-1 max-w-lg">
           <button
             onClick={() => switchTab("harian")}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm flex-1 justify-center clay-transition cursor-pointer ${
+            className={`flex items-center gap-2 px-3 py-2.5 rounded-xl font-bold text-sm flex-1 justify-center clay-transition cursor-pointer ${
               visibleTab === "harian"
                 ? "bg-primary text-primary-foreground shadow-[0_4px_12px_rgba(79,70,229,0.3)]"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -946,7 +965,7 @@ export default function GuruPresensiPage() {
           {isWaliKelas && (
             <button
               onClick={() => switchTab("siswa")}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm flex-1 justify-center clay-transition cursor-pointer ${
+              className={`flex items-center gap-2 px-3 py-2.5 rounded-xl font-bold text-sm flex-1 justify-center clay-transition cursor-pointer ${
                 visibleTab === "siswa"
                   ? "bg-primary text-primary-foreground shadow-[0_4px_12px_rgba(79,70,229,0.3)]"
                   : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -956,16 +975,29 @@ export default function GuruPresensiPage() {
               Siswa
             </button>
           )}
+          {SHOW_MAPEL_TAB && (
+            <button
+              onClick={() => switchTab("mapel")}
+              className={`flex items-center gap-2 px-3 py-2.5 rounded-xl font-bold text-sm flex-1 justify-center clay-transition cursor-pointer ${
+                visibleTab === "mapel"
+                  ? "bg-primary text-primary-foreground shadow-[0_4px_12px_rgba(79,70,229,0.3)]"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              <BookOpen className="h-4 w-4" />
+              Mapel
+            </button>
+          )}
           <button
-            onClick={() => switchTab("mapel")}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm flex-1 justify-center clay-transition cursor-pointer ${
-              visibleTab === "mapel"
+            onClick={() => switchTab("pkl")}
+            className={`flex items-center gap-2 px-3 py-2.5 rounded-xl font-bold text-sm flex-1 justify-center clay-transition cursor-pointer ${
+              visibleTab === "pkl"
                 ? "bg-primary text-primary-foreground shadow-[0_4px_12px_rgba(79,70,229,0.3)]"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
           >
-            <BookOpen className="h-4 w-4" />
-            Mapel
+            <Briefcase className="h-4 w-4" />
+            PKL
           </button>
         </div>
 
@@ -1393,7 +1425,7 @@ export default function GuruPresensiPage() {
               ) : (
                 <div className="space-y-2 flex-1">
                   <label className="text-sm font-bold text-foreground">Pilih Kelas</label>
-                  <Select value={selectedClass} onValueChange={(v) => setSelectedClass(String(v || ""))}>
+                  <Select value={selectedClass} onValueChange={(v) => { setSelectedClass(String(v || "")); resetStudentFilter(); }}>
                     <SelectTrigger className="cursor-pointer clay-input h-11 px-4 rounded-xl border-0">
                       <SelectValue placeholder="Pilih kelas" />
                     </SelectTrigger>
@@ -1414,6 +1446,7 @@ export default function GuruPresensiPage() {
                   value={presenceType}
                   onValueChange={(v) => {
                     setPresenceType((String(v) as "berangkat" | "pulang") || "berangkat");
+                    resetStudentFilter();
                   }}
                 >
                   <SelectTrigger className="w-40 cursor-pointer clay-input h-11 px-4 rounded-xl border-0">
@@ -1441,19 +1474,40 @@ export default function GuruPresensiPage() {
             {/* Student List */}
             {selectedClass && (
               <div className="clay-card overflow-hidden">
-                <div className="px-6 py-4 border-b border-border/50">
-                  <div className="flex items-center gap-2">
-                    <ListChecks className="h-5 w-5 text-primary" />
-                    <h2 className="font-heading font-bold text-foreground">Daftar Kehadiran</h2>
+                <div className="px-6 py-4 border-b border-border/50 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ListChecks className="h-5 w-5 text-primary" />
+                      <h2 className="font-heading font-bold text-foreground">Daftar Kehadiran</h2>
+                    </div>
+                    {studentSearch.trim() !== "" && (
+                      <span className="clay-badge px-2.5 py-1 text-xs font-bold bg-primary/10 text-primary whitespace-nowrap">
+                        {filteredStudents.length} dari {students.length} siswa
+                      </span>
+                    )}
                   </div>
-                  {presenceType === "berangkat" && (
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Auto status: <span className="font-medium">{getAutoStatus()}</span>
-                      {settings?.auto_late === "true" && (
-                        <span> (terlambat jika lewat {settings.late_threshold})</span>
-                      )}
-                    </p>
-                  )}
+
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+                    <input
+                      value={studentSearch}
+                      onChange={(e) => setStudentSearch(e.target.value)}
+                      placeholder="Cari nama / NIS siswa..."
+                      aria-label="Cari siswa berdasarkan nama atau NIS"
+                      className="clay-input w-full h-11 pl-10 pr-10 rounded-xl text-sm outline-none"
+                    />
+                    {studentSearch !== "" && (
+                      <button
+                        type="button"
+                        onClick={() => setStudentSearch("")}
+                        title="Hapus pencarian"
+                        aria-label="Hapus pencarian"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer clay-transition"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
                   <table className="w-full">
@@ -1483,7 +1537,7 @@ export default function GuruPresensiPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {sortedStudents.map((student) => (
+                      {filteredStudents.map((student) => (
                         <StudentAttendanceRow
                           key={student.id}
                           student={student}
@@ -1497,10 +1551,23 @@ export default function GuruPresensiPage() {
                           timeDisabledReason={timeDisabledReason}
                         />
                       ))}
-                      {students.length === 0 && (
+                      {filteredStudents.length === 0 && (
                         <tr>
                           <td colSpan={5} className="text-center py-8 text-muted-foreground">
-                            Tidak ada siswa di kelas ini
+                            {students.length === 0 ? (
+                              "Tidak ada siswa di kelas ini"
+                            ) : (
+                              <div className="flex flex-col items-center gap-3">
+                                <p>Tidak ada siswa yang cocok dengan pencarian ini</p>
+                                <button
+                                  type="button"
+                                  onClick={resetStudentFilter}
+                                  className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-bold cursor-pointer clay-transition"
+                                >
+                                  Reset pencarian
+                                </button>
+                              </div>
+                            )}
                           </td>
                         </tr>
                       )}
@@ -1524,8 +1591,13 @@ export default function GuruPresensiPage() {
           </>
         )}
 
-        {/* TAB: MAPEL (subject attendance) */}
-        {tab === "mapel" && (
+        {/* TAB: PKL (semua guru) */}
+        {tab === "pkl" && (
+          <PklAttendanceTab />
+        )}
+
+        {/* TAB: MAPEL (subject attendance) — disembunyikan sementara */}
+        {SHOW_MAPEL_TAB && tab === "mapel" && (
           <div className="space-y-4">
             <div className="flex items-center gap-3">
               <div className="p-3 bg-primary/10 rounded-2xl">

@@ -6,7 +6,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { fetchHolidays, getHolidayName } from "@/lib/holidays";
 import { isSchoolDay, formatDateLocal } from "@/lib/helpers";
 import { getCurrentPosition, getGPSErrorMessage, isWithinSchool } from "@/lib/geofencing";
-import { CheckCircle, Clock, Calendar, Loader2, MapPin, MapPinOff, CalendarOff, HeartPulse, FileText, AlertCircle, IdCard, RefreshCw } from "lucide-react";
+import { getDeviceFingerprint } from "@/lib/device";
+import { CheckCircle, Clock, Calendar, Loader2, MapPin, MapPinOff, CalendarOff, HeartPulse, FileText, AlertCircle, IdCard, RefreshCw, Briefcase } from "lucide-react";
 import { toast } from "sonner";
 import BarcodeDisplay from "@/components/BarcodeDisplay";
 import { Skeleton, SkeletonCard, SkeletonTable } from "@/components/skeleton";
@@ -35,6 +36,11 @@ interface TodayRecord {
   pulang_status: string | null;
   pulang_time: string | null;
   created_at: string;
+}
+
+interface PklTodayRecord {
+  masuk_status: string | null;
+  masuk_time: string | null;
 }
 
 interface HistoryRecord {
@@ -90,12 +96,16 @@ export default function SiswaPresensiPage() {
     return () => clearInterval(id);
   }, []);
 
-  const [confirmAction, setConfirmAction] = useState<"masuk" | "pulang" | "sakit" | "izin" | null>(null);
+  const [confirmAction, setConfirmAction] = useState<"masuk" | "pulang" | "sakit" | "izin" | "pkl-masuk" | "pkl-libur" | null>(null);
   const [notes, setNotes] = useState("");
   const [markingMasuk, setMarkingMasuk] = useState(false);
   const [markingPulang, setMarkingPulang] = useState(false);
   const [markingSakit, setMarkingSakit] = useState(false);
   const [markingIzin, setMarkingIzin] = useState(false);
+
+  // Presensi PKL (khusus kelas XII) — GPS wajib, tanpa batas area sekolah.
+  const [pklToday, setPklToday] = useState<PklTodayRecord | null>(null);
+  const [markingPkl, setMarkingPkl] = useState<"hadir" | "libur" | null>(null);
 
   const fetchGPS = useCallback(async () => {
     setGpsStatus("checking");
@@ -115,23 +125,29 @@ export default function SiswaPresensiPage() {
     const today = formatDateLocal(todayDate);
     const currentYear = todayDate.getFullYear();
 
-    const [studentResult, settingsResult, existingResult, fetchedHolidays] = await Promise.all([
+    const [studentResult, settingsResult, existingResult, pklResult, fetchedHolidays] = await Promise.all([
       supabase.from("students").select("nis, name, classes(name)").eq("id", userId).maybeSingle(),
       supabase.from("settings").select("key, value"),
       supabase.from("attendance").select("masuk_status, late_status, masuk_time, pulang_status, pulang_time, created_at").eq("student_id", userId).eq("date", today).maybeSingle(),
+      supabase.from("pkl_attendance").select("masuk_status, masuk_time").eq("student_id", userId).eq("date", today).maybeSingle(),
       fetchHolidays(currentYear),
     ]);
 
     const { data: student } = studentResult;
+    let className = "";
     if (student) {
+      className = Array.isArray(student.classes)
+        ? student.classes[0]?.name || ""
+        : (student.classes as { name: string })?.name || "";
       setStudentInfo({
         name: student.name,
         nis: student.nis,
-        className: Array.isArray(student.classes)
-          ? student.classes[0]?.name || ""
-          : (student.classes as { name: string })?.name || "",
+        className,
       });
     }
+
+    const { data: pklRecord } = pklResult;
+    setPklToday(pklRecord || null);
 
     const { data: settingsData } = settingsResult;
     if (settingsData) {
@@ -154,7 +170,11 @@ export default function SiswaPresensiPage() {
     if (!isTodaySchoolDay) {
       const name = await getHolidayName(today);
       setHolidayName(name);
-      setGpsStatus("unavailable");
+      // Kelas XII tetap bisa presensi PKL pada hari libur sekolah, jadi GPS
+      // jangan dimatikan untuk mereka.
+      if (!className.trim().toUpperCase().startsWith("XII")) {
+        setGpsStatus("unavailable");
+      }
     }
 
     setLoading(false);
@@ -243,6 +263,11 @@ export default function SiswaPresensiPage() {
   const geofenceValid = cachedPosition && settings
     ? isWithinSchool(cachedPosition.lat, cachedPosition.lng, parseFloat(settings.school_lat), parseFloat(settings.school_lng), parseInt(settings.geofence_radius, 10))
     : false;
+
+  // PKL hanya untuk kelas XII. GPS wajib aktif, tetapi tidak harus di area sekolah.
+  const isPklStudent = (studentInfo?.className || "").trim().toUpperCase().startsWith("XII");
+  const pklGpsReady = gpsStatus === "valid" && cachedPosition !== null;
+  const hasPklEntry = !!pklToday?.masuk_status;
 
   // Fetch paginated history
   const fetchHistory = useCallback(async () => {
@@ -503,6 +528,77 @@ export default function SiswaPresensiPage() {
     }
   }, [supabase, cachedPosition, todayRecord, todayIsSchoolDay, gpsStatus, userId, timeWindow, isMasukTime, isPulangTime, geofenceValid, timeDisabled, timeDisabledReason, fetchHistory]);
 
+  const handlePklSubmit = useCallback(async (status: "hadir" | "libur") => {
+    if (!userId) {
+      toast.error("Sesi berakhir. Silakan login ulang.");
+      return;
+    }
+
+    if (!navigator.onLine) {
+      toast.error("Tidak ada koneksi internet. Presensi PKL belum tercatat.");
+      return;
+    }
+
+    if (!pklGpsReady) {
+      toast.warning("GPS belum aktif. Aktifkan lokasi untuk presensi PKL.");
+      return;
+    }
+
+    if (pklToday?.masuk_status) {
+      toast.info("Presensi PKL hari ini sudah tercatat.");
+      return;
+    }
+
+    setMarkingPkl(status);
+    try {
+      const today = formatDateLocal();
+      const nowISO = new Date().toISOString();
+      const fingerprint = await getDeviceFingerprint();
+
+      const { error } = await supabase.from("pkl_attendance").upsert(
+        {
+          student_id: userId,
+          teacher_id: null,
+          date: today,
+          masuk_status: status,
+          masuk_time: nowISO,
+          device_fingerprint: fingerprint,
+          location_lat: cachedPosition?.lat ?? null,
+          location_lng: cachedPosition?.lng ?? null,
+          recorded_by: "siswa",
+        },
+        { onConflict: "student_id,date", ignoreDuplicates: true }
+      );
+      if (error) throw error;
+
+      const { data: saved } = await supabase
+        .from("pkl_attendance")
+        .select("masuk_status, masuk_time")
+        .eq("student_id", userId)
+        .eq("date", today)
+        .maybeSingle();
+
+      setPklToday(saved || null);
+
+      if (!saved?.masuk_status) {
+        toast.error("Presensi PKL belum dapat dikonfirmasi. Silakan coba lagi.");
+        return;
+      }
+
+      if (saved.masuk_status !== status) {
+        toast.info("Presensi PKL hari ini sudah tercatat oleh guru.");
+        return;
+      }
+
+      toast.success(status === "libur" ? "Libur PKL hari ini tercatat." : "Presensi masuk PKL berhasil dicatat!");
+    } catch (err) {
+      console.error("PKL submission failed:", err);
+      toast.error("Presensi PKL gagal dicatat. Silakan coba kembali.");
+    } finally {
+      setMarkingPkl(null);
+    }
+  }, [supabase, userId, pklGpsReady, pklToday, cachedPosition]);
+
   return (
     <>
       <div className="space-y-6">
@@ -518,7 +614,12 @@ export default function SiswaPresensiPage() {
           <CalendarOff className="h-5 w-5 text-amber-600" />
           <div>
             <p className="font-semibold text-amber-800">Hari libur</p>
-            <p className="text-sm text-amber-700">{holidayName || "Hari ini hari libur (Sabtu/Minggu)"} - Presensi tidak tersedia</p>
+            <p className="text-sm text-amber-700">
+              {holidayName || "Hari ini hari libur (Sabtu/Minggu)"}
+              {isPklStudent
+                ? " - Presensi sekolah tidak tersedia, presensi PKL tetap dapat dilakukan"
+                : " - Presensi tidak tersedia"}
+            </p>
           </div>
         </div>
       )}
@@ -622,6 +723,36 @@ export default function SiswaPresensiPage() {
             <h2 className="font-bold text-gray-900">Presensi Hari Ini</h2>
           </div>
 
+          {/* Status PKL hari ini (khusus kelas XII) */}
+          {isPklStudent && pklToday?.masuk_status && (
+            <div className="mb-4 p-4 bg-indigo-50 rounded-2xl">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <Briefcase className="h-4 w-4 text-indigo-600" />
+                <span className="text-gray-500 font-medium">PKL:</span>
+                <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${
+                  pklToday.masuk_status === "hadir" ? "bg-green-100 text-green-600" :
+                  pklToday.masuk_status === "terlambat" ? "bg-amber-100 text-amber-600" :
+                  pklToday.masuk_status === "sakit" ? "bg-blue-100 text-blue-600" :
+                  pklToday.masuk_status === "izin" ? "bg-purple-100 text-purple-600" :
+                  pklToday.masuk_status === "libur" ? "bg-gray-200 text-gray-600" :
+                  "bg-red-100 text-red-600"
+                }`}>
+                  {pklToday.masuk_status === "hadir" ? "Hadir" :
+                   pklToday.masuk_status === "terlambat" ? "Terlambat" :
+                   pklToday.masuk_status === "sakit" ? "Sakit" :
+                   pklToday.masuk_status === "izin" ? "Izin" :
+                   pklToday.masuk_status === "libur" ? "Libur" : "Alpa"}
+                </span>
+                {pklToday.masuk_time && (
+                  <span className="text-gray-500">
+                    {new Date(pklToday.masuk_time).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                )}
+                <span className="text-gray-500">Presensi PKL hari ini sudah tercatat.</span>
+              </div>
+            </div>
+          )}
+
           {todayRecord ? (
             <div className="mb-4 p-4 bg-gray-50 rounded-2xl">
               <div className="flex flex-wrap gap-4 text-sm">
@@ -672,7 +803,7 @@ export default function SiswaPresensiPage() {
 
           <div className="flex flex-wrap gap-3">
             {/* Presensi Masuk */}
-            {isMasukTime && !todayRecord?.masuk_status && (
+            {isMasukTime && !todayRecord?.masuk_status && !hasPklEntry && (
               <button
                 onClick={() => { setConfirmAction("masuk"); setNotes(""); }}
                 disabled={submitting || markingMasuk || gpsStatus === "unavailable" || (gpsStatus === "timeout" || gpsStatus === "weak") || gpsStatus === "denied" || !geofenceValid || timeDisabled}
@@ -720,7 +851,7 @@ export default function SiswaPresensiPage() {
             )}
 
             {/* Sakit */}
-            {!hasAnyAttendance && (
+            {!hasAnyAttendance && !hasPklEntry && (
               <button
                 onClick={() => { setConfirmAction("sakit"); setNotes(""); }}
                 disabled={submitting || markingSakit || gpsStatus === "unavailable" || (gpsStatus === "timeout" || gpsStatus === "weak") || gpsStatus === "denied" || timeDisabled}
@@ -745,7 +876,7 @@ export default function SiswaPresensiPage() {
             )}
 
             {/* Izin */}
-            {!hasAnyAttendance && (
+            {!hasAnyAttendance && !hasPklEntry && (
               <button
                 onClick={() => { setConfirmAction("izin"); setNotes(""); }}
                 disabled={submitting || markingIzin || gpsStatus === "unavailable" || (gpsStatus === "timeout" || gpsStatus === "weak") || gpsStatus === "denied" || timeDisabled}
@@ -797,9 +928,50 @@ export default function SiswaPresensiPage() {
                 Sudah Presensi {currentStatus === "sakit" ? "Sakit" : "Izin"}
               </button>
             )}
+
+            {/* Presensi PKL (khusus kelas XII) — GPS wajib, tanpa cek area sekolah */}
+            {isPklStudent && !hasPklEntry && !hasAnyAttendance && (
+              <>
+                <button
+                  onClick={() => setConfirmAction("pkl-masuk")}
+                  disabled={!pklGpsReady || markingPkl !== null}
+                  title={!pklGpsReady ? "Aktifkan GPS untuk presensi PKL" : ""}
+                  className={`flex items-center gap-2 px-6 py-3 rounded-2xl font-bold text-sm ${
+                    !pklGpsReady || markingPkl !== null
+                      ? "bg-gray-100 text-gray-400 cursor-not-allowed opacity-50"
+                      : "bg-indigo-100 text-indigo-600 cursor-pointer"
+                  }`}
+                >
+                  {markingPkl === "hadir" ? (
+                    <div className="h-5 w-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  ) : (
+                    <Briefcase className="h-5 w-5" />
+                  )}
+                  {markingPkl === "hadir" ? "Memproses..." : "Presensi Masuk PKL"}
+                </button>
+
+                <button
+                  onClick={() => setConfirmAction("pkl-libur")}
+                  disabled={!pklGpsReady || markingPkl !== null}
+                  title={!pklGpsReady ? "Aktifkan GPS untuk presensi PKL" : ""}
+                  className={`flex items-center gap-2 px-6 py-3 rounded-2xl font-bold text-sm ${
+                    !pklGpsReady || markingPkl !== null
+                      ? "bg-gray-100 text-gray-400 cursor-not-allowed opacity-50"
+                      : "bg-white text-gray-600 cursor-pointer border border-gray-200"
+                  }`}
+                >
+                  {markingPkl === "libur" ? (
+                    <div className="h-5 w-5 border-2 border-gray-300 border-t-gray-600 rounded-full animate-spin" />
+                  ) : (
+                    <CalendarOff className="h-5 w-5" />
+                  )}
+                  {markingPkl === "libur" ? "Memproses..." : "Libur PKL"}
+                </button>
+              </>
+            )}
           </div>
 
-          {!isMasukTime && !isPulangTime && !hasAnyAttendance && (
+          {!isMasukTime && !isPulangTime && !hasAnyAttendance && !hasPklEntry && (
             <p className="mt-3 text-sm text-amber-600 flex items-center gap-2">
               <AlertCircle className="h-4 w-4" />
               {timeDisabled ? timeDisabledReason : (timeWindow.message || "Di luar jam presensi masuk/pulang. Sakit/Izin tetap bisa dicatat.")}
@@ -957,12 +1129,16 @@ export default function SiswaPresensiPage() {
               {confirmAction === "masuk" ? "Presensi Masuk?" : 
                confirmAction === "pulang" ? "Presensi Pulang?" : 
                confirmAction === "sakit" ? "Presensi Sakit?" : 
-               confirmAction === "izin" ? "Presensi Izin?" : ""}
+               confirmAction === "izin" ? "Presensi Izin?" :
+               confirmAction === "pkl-masuk" ? "Presensi Masuk PKL?" :
+               confirmAction === "pkl-libur" ? "Libur PKL?" : ""}
             </h3>
             <p className="text-sm text-gray-500 mb-4">
               {confirmAction === "masuk" && (timeWindow.isLate ? "Anda terlambat. Konfirmasi presensi masuk?" : "Konfirmasi presensi masuk hari ini?")}
               {confirmAction === "pulang" && "Konfirmasi presensi pulang hari ini?"}
               {(confirmAction === "sakit" || confirmAction === "izin") && "Pastikan GPS aktif. Lokasi Anda akan dicatat untuk verifikasi guru."}
+              {confirmAction === "pkl-masuk" && "Konfirmasi presensi masuk PKL hari ini? Lokasi Anda akan dicatat."}
+              {confirmAction === "pkl-libur" && "Konfirmasi bahwa tempat PKL Anda libur hari ini? Hari ini tidak akan dihitung alpa."}
             </p>
             {(confirmAction === "sakit" || confirmAction === "izin") && (
               <textarea
@@ -985,16 +1161,18 @@ export default function SiswaPresensiPage() {
                   else if (confirmAction === "pulang") handleSubmit("pulang");
                   else if (confirmAction === "sakit") handleSubmit("sakit", notes.trim());
                   else if (confirmAction === "izin") handleSubmit("izin", notes.trim());
+                  else if (confirmAction === "pkl-masuk") handlePklSubmit("hadir");
+                  else if (confirmAction === "pkl-libur") handlePklSubmit("libur");
                   setConfirmAction(null);
                 }}
-                disabled={confirmAction !== "pulang" && confirmAction !== "masuk" && notes.trim() === ""}
+                disabled={(confirmAction === "sakit" || confirmAction === "izin") && notes.trim() === ""}
                 className={`font-bold text-sm px-4 py-2 rounded-xl ${
-                  confirmAction !== "pulang" && confirmAction !== "masuk" && notes.trim() === ""
+                  (confirmAction === "sakit" || confirmAction === "izin") && notes.trim() === ""
                     ? "bg-gray-300 text-gray-500 cursor-not-allowed"
                     : "bg-indigo-600 text-white cursor-pointer"
                 }`}
               >
-                Ya, {confirmAction === "masuk" ? "Presensi Masuk" : confirmAction === "pulang" ? "Presensi Pulang" : confirmAction === "sakit" ? "Presensi Sakit" : "Presensi Izin"}
+                Ya, {confirmAction === "masuk" ? "Presensi Masuk" : confirmAction === "pulang" ? "Presensi Pulang" : confirmAction === "sakit" ? "Presensi Sakit" : confirmAction === "izin" ? "Presensi Izin" : confirmAction === "pkl-masuk" ? "Presensi Masuk PKL" : "Libur PKL"}
               </button>
             </div>
           </div>

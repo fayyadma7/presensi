@@ -24,6 +24,7 @@ export async function GET(req: NextRequest) {
   let studentQuery = supabase
     .from("students")
     .select("id, nis, name, classes(name)")
+    .eq("status", "active")
     .order("name", { ascending: true })
     .limit(MAX_RESULTS);
 

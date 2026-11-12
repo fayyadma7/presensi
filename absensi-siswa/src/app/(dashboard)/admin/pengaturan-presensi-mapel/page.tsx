@@ -147,7 +147,7 @@ export default function PengaturanPresensiMapelPage() {
       setLoading(true);
       const [subjectsRes, teachersRes, classesRes] = await Promise.all([
         supabase.from("subjects").select("*").order("name"),
-        supabase.from("users").select("id, name").eq("role", "guru").order("name"),
+        supabase.from("users").select("id, name").eq("role", "guru").is("deleted_at", null).order("name"),
         supabase.from("classes").select("id, name").order("name"),
       ]);
       setAllSubjects(subjectsRes.data || []);
@@ -545,7 +545,7 @@ export default function PengaturanPresensiMapelPage() {
       }
 
       const { data: userData } = await supabase
-        .from("users").select("id").eq("name", kodeGuru).eq("role", "guru").maybeSingle();
+        .from("users").select("id").eq("name", kodeGuru).eq("role", "guru").is("deleted_at", null).maybeSingle();
       if (!userData) {
         errors.push(`Baris ${success + errors.length + 1}: Guru "${kodeGuru}" tidak ditemukan`);
         continue;

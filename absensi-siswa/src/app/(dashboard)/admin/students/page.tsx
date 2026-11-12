@@ -147,7 +147,8 @@ export default function StudentsPage() {
     const from = (currentPage - 1) * ITEMS_PER_PAGE;
     let studentsQuery = supabase
       .from("students")
-      .select("id, nis, name, class_id, email, status, classes(name, majors(name))", { count: "exact" });
+      .select("id, nis, name, class_id, email, status, classes(name, majors(name))", { count: "exact" })
+      .eq("status", "active");
     if (debouncedSearch) {
       const escapedSearch = debouncedSearch.replaceAll(",", " ");
       studentsQuery = studentsQuery.or(`name.ilike.%${escapedSearch}%,nis.ilike.%${escapedSearch}%`);
@@ -198,13 +199,13 @@ export default function StudentsPage() {
       const data = await res.json();
       if (!res.ok) { setFormError(data.error); toast.error("Gagal menyimpan data siswa."); return; }
       const userId = data.userId;
-      const { error: studentError } = await supabase.from("students").insert({
-        id: userId, nis: form.nis, barcode: form.nis, name: form.name, class_id: form.class_id, email,
-      });
+      const { error: studentError } = await supabase.from("students").upsert({
+        id: userId, nis: form.nis, barcode: form.nis, name: form.name, class_id: form.class_id, email, status: "active",
+      }, { onConflict: "id" });
       if (studentError) { setFormError(studentError.message); toast.error("Gagal menyimpan data siswa."); return; }
-      await supabase.from("users").insert({
-        id: userId, email, name: form.name, role: "siswa",
-      });
+      await supabase.from("users").upsert({
+        id: userId, email, name: form.name, role: "siswa", deleted_at: null,
+      }, { onConflict: "id" });
     }
     const wasEditing = !!editingStudent;
     setDialogOpen(false);
@@ -274,6 +275,7 @@ export default function StudentsPage() {
       const { data: students } = await supabase
         .from("students")
         .select("nis, name, email, status, classes(name)")
+        .eq("status", "active")
         .order("nis");
 
       if (!students) { toast.error("Gagal mengambil data siswa."); return; }

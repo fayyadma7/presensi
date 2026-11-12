@@ -459,7 +459,7 @@ const closeScanner = () => {
   }, [supabase]);
 
   const fetchTeacherAttendance = useCallback(async (todayDate: string, holidayDates: string[]) => {
-    const { data: usersData } = await supabase.from("users").select("id, name, role").in("role", ["guru", "tenaga_kependidikan"]).order("name");
+    const { data: usersData } = await supabase.from("users").select("id, name, role").in("role", ["guru", "tenaga_kependidikan"]).is("deleted_at", null).order("name");
     if (!usersData) return;
     const teacherIds = usersData.map((u: { id: string }) => u.id);
     const isSD = SIMULASI_MODE ? true : isSchoolDay(todayDate, holidayDates);

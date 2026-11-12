@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
+// Soft delete: data TIDAK dihapus permanen.
+// - Siswa ditandai students.status = 'inactive' (hilang dari daftar & presensi)
+// - Akun ditandai users.deleted_at (hilang dari daftar guru/admin/dashboard)
+// - Akun auth diblokir login, tetapi tetap tersimpan sehingga bisa dipulihkan
 export async function POST(req: NextRequest) {
   const { userId } = await req.json();
 
@@ -13,27 +17,38 @@ export async function POST(req: NextRequest) {
     process.env.SUPABASE_SERVICE_ROLE_KEY!
   );
 
-  // Hapus dari tabel students jika ada (akan cascade ke attendance)
-  const { error: studentError } = await supabase.from("students").delete().eq("id", userId);
-  if (studentError) {
-    console.error("Gagal menghapus dari students:", studentError);
+  const { data: userRow } = await supabase
+    .from("users")
+    .select("role")
+    .eq("id", userId)
+    .maybeSingle();
+
+  const isStudent = !userRow || userRow.role === "siswa";
+
+  if (isStudent) {
+    const { error: studentError } = await supabase
+      .from("students")
+      .update({ status: "inactive" })
+      .eq("id", userId);
+    if (studentError) {
+      console.error("Gagal menonaktifkan siswa:", studentError);
+    }
   }
 
-  // Hapus dari tabel users jika ada
-  const { error: userError } = await supabase.from("users").delete().eq("id", userId);
+  const { error: userError } = await supabase
+    .from("users")
+    .update({ deleted_at: new Date().toISOString() })
+    .eq("id", userId);
   if (userError) {
-    console.error("Gagal menghapus dari users:", userError);
+    console.error("Gagal menandai akun terhapus:", userError);
   }
 
-  // Hapus dari auth.users
-  const { error } = await supabase.auth.admin.deleteUser(userId);
-
-  if (error) {
-    console.error("Auth delete error:", error.message);
-    // We don't return 400 here if the public tables were successfully deleted,
-    // because sometimes auth.users deletion fails due to already being deleted or other non-fatal reasons
-    // But if it's a constraint issue, we might want to know.
-    // For now, we return success so the UI updates.
+  // Blokir login (bukan hapus) agar akun tetap bisa dipulihkan.
+  const { error: banError } = await supabase.auth.admin.updateUserById(userId, {
+    ban_duration: "876000h",
+  });
+  if (banError) {
+    console.error("Gagal memblokir akun:", banError.message);
   }
 
   return NextResponse.json({ success: true });
