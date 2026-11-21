@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useMemo, memo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { formatDateLocal } from "@/lib/helpers";
-import { Plus, Pencil, Trash2, Search, Users, Download, Upload, FileBarChart, ChevronDown, Loader2, QrCode, FileCode, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Users, Download, Upload, FileBarChart, Briefcase, ChevronDown, Loader2, QrCode, FileCode, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import dynamic from "next/dynamic";
 import { Skeleton, SkeletonTable } from "@/components/skeleton";
 import { toast } from "sonner";
@@ -130,6 +130,7 @@ export default function StudentsPage() {
   });
 
   const [importMenuOpen, setImportMenuOpen] = useState(false);
+  const [recapMenuOpen, setRecapMenuOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
@@ -524,9 +525,35 @@ export default function StudentsPage() {
             <button onClick={handleExportBarcode} disabled={exporting} className="clay-button px-4 py-2.5 text-sm font-bold rounded-xl flex items-center gap-2 cursor-pointer">
               {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <QrCode className="h-4 w-4" />} Barcode
             </button>
-            <DashboardNavigationLink href="/admin/presensi-siswa" className="clay-button px-4 py-2.5 text-sm font-bold rounded-xl flex items-center gap-2">
-              <FileBarChart className="h-4 w-4" /> Rekap
-            </DashboardNavigationLink>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setRecapMenuOpen((open) => !open)}
+                aria-expanded={recapMenuOpen}
+                className="clay-button px-4 py-2.5 text-sm font-bold rounded-xl flex items-center gap-2 cursor-pointer"
+              >
+                <FileBarChart className="h-4 w-4" /> Rekap <ChevronDown className="h-3 w-3" />
+              </button>
+              {recapMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setRecapMenuOpen(false)} />
+                  <div className="absolute right-0 top-full mt-1 z-50 bg-white border border-border rounded-xl shadow-lg py-1 min-w-[190px]">
+                    <DashboardNavigationLink
+                      href="/admin/presensi-siswa"
+                      className="w-full px-4 py-2 text-sm text-left hover:bg-muted flex items-center gap-2"
+                    >
+                      <FileBarChart className="h-4 w-4" /> Rekap Harian
+                    </DashboardNavigationLink>
+                    <DashboardNavigationLink
+                      href="/admin/rekap-pkl"
+                      className="w-full px-4 py-2 text-sm text-left hover:bg-muted flex items-center gap-2"
+                    >
+                      <Briefcase className="h-4 w-4" /> Rekap PKL
+                    </DashboardNavigationLink>
+                  </div>
+                </>
+              )}
+            </div>
             <button onClick={openAdd} className="clay-button-accent px-4 py-2.5 text-black text-sm font-bold rounded-xl flex items-center gap-2 cursor-pointer">
               <Plus className="h-4 w-4" /> Tambah
             </button>

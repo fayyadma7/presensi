@@ -28,7 +28,25 @@ const DialogTitle = dynamic(() => import("@/components/ui/dialog").then((m) => m
 interface PklStudentJoin {
   student_id: string;
   created_at: string | null;
-  students: { id: string; nis: string; name: string; classes: unknown } | null;
+  workplace: string;
+  students: {
+    id: string;
+    nis: string;
+    name: string;
+    class_id: string | null;
+    classes: unknown;
+  } | null;
+}
+
+interface PklStudentGroup {
+  student: PklStudentJoin["students"];
+  workplaces: Set<string>;
+  firstAssignedAt: string | null;
+}
+
+interface ClassOption {
+  id: string;
+  name: string;
 }
 
 interface PklAttendanceRow {
@@ -40,13 +58,16 @@ interface PklAttendanceRow {
   pulang_time: string | null;
   location_lat: number | null;
   location_lng: number | null;
+  log: unknown;
 }
 
 interface RecapRow {
   studentId: string;
   nis: string;
   name: string;
+  classId: string;
   className: string;
+  workplaces: string[];
   hadir: number;
   terlambat: number;
   sakit: number;
@@ -69,6 +90,23 @@ const STATUS_META = [
 function statusLabel(status: string | null): string {
   if (!status) return "-";
   return STATUS_META.find((s) => s.key === status)?.label || status;
+}
+
+function getAttendanceReason(log: unknown): string {
+  if (!Array.isArray(log)) return "-";
+  const reasons = log.flatMap((entry) => {
+    if (
+      entry &&
+      typeof entry === "object" &&
+      "reason" in entry &&
+      typeof entry.reason === "string" &&
+      entry.reason.trim()
+    ) {
+      return [entry.reason.trim()];
+    }
+    return [];
+  });
+  return reasons.join("; ") || "-";
 }
 
 /* Hari yang sudah selesai (kemarin) — hari ini belum dihitung alpa. */
@@ -111,6 +149,8 @@ export default function RekapPklPage() {
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<RecapRow[]>([]);
   const [records, setRecords] = useState<PklAttendanceRow[]>([]);
+  const [classes, setClasses] = useState<ClassOption[]>([]);
+  const [selectedClass, setSelectedClass] = useState("all");
 
   const [startDate, setStartDate] = useState(() => {
     const now = new Date();
@@ -126,10 +166,22 @@ export default function RekapPklPage() {
     if (!userId) return;
     setLoading(true);
 
-    const { data: pklData, error: pklError } = await supabase
-      .from("pkl_students")
-      .select("student_id, created_at, students!inner(id, nis, name, classes(name))")
-      .eq("teacher_id", userId);
+    const [classesResult, pklResult] = await Promise.all([
+      supabase.from("classes").select("id, name").order("name"),
+      supabase
+        .from("pkl_students")
+        .select("student_id, created_at, workplace, students!inner(id, nis, name, class_id, classes(name))"),
+    ]);
+
+    const { data: classesData, error: classesError } = classesResult;
+    if (classesError) {
+      console.error("Fetch classes error:", classesError);
+      toast.error("Gagal memuat daftar kelas.");
+    } else {
+      setClasses(classesData || []);
+    }
+
+    const { data: pklData, error: pklError } = pklResult;
 
     if (pklError) {
       console.error("Fetch PKL students error:", pklError);
@@ -142,7 +194,25 @@ export default function RekapPklPage() {
 
     const pklStudents = (pklData || []) as PklStudentJoin[];
 
-    const studentIds = pklStudents.map((p) => p.student_id);
+    const groupedStudents = new Map<string, PklStudentGroup>();
+    pklStudents.forEach((assignment) => {
+      if (!assignment.students) return;
+      const current = groupedStudents.get(assignment.student_id);
+      if (current) {
+        current.workplaces.add(assignment.workplace || "Belum ditentukan");
+        if (assignment.created_at && (!current.firstAssignedAt || assignment.created_at < current.firstAssignedAt)) {
+          current.firstAssignedAt = assignment.created_at;
+        }
+      } else {
+        groupedStudents.set(assignment.student_id, {
+          student: assignment.students,
+          workplaces: new Set([assignment.workplace || "Belum ditentukan"]),
+          firstAssignedAt: assignment.created_at,
+        });
+      }
+    });
+
+    const studentIds = Array.from(groupedStudents.keys());
     if (studentIds.length === 0) {
       setRows([]);
       setRecords([]);
@@ -152,7 +222,7 @@ export default function RekapPklPage() {
 
     const { data: attData, error: attError } = await supabase
       .from("pkl_attendance")
-      .select("student_id, date, masuk_status, pulang_status, masuk_time, pulang_time, location_lat, location_lng")
+      .select("student_id, date, masuk_status, pulang_status, masuk_time, pulang_time, location_lat, location_lng, log")
       .gte("date", startDate)
       .lte("date", endDate)
       .in("student_id", studentIds)
@@ -161,13 +231,17 @@ export default function RekapPklPage() {
     if (attError) {
       console.error("Fetch PKL attendance error:", attError);
       toast.error("Gagal memuat presensi PKL.");
+      setRows([]);
+      setRecords([]);
+      setLoading(false);
+      return;
     }
 
     const attRows = (attData || []) as PklAttendanceRow[];
     setRecords(attRows);
 
-    const recap = pklStudents.map((p) => {
-      const studentRecords = attRows.filter((a) => a.student_id === p.student_id);
+    const recap = Array.from(groupedStudents, ([studentId, group]) => {
+      const studentRecords = attRows.filter((a) => a.student_id === studentId);
       const counts = { hadir: 0, terlambat: 0, sakit: 0, izin: 0, libur: 0, alpa: 0 };
       studentRecords.forEach((a) => {
         if (a.masuk_status && a.masuk_status in counts) {
@@ -177,7 +251,7 @@ export default function RekapPklPage() {
 
       // Hitung alpa otomatis: hari tanpa catatan presensi (termasuk Sabtu/Minggu
       // yang tidak ditandai "Libur") sejak siswa ditambahkan s.d. kemarin.
-      const joinedDate = p.created_at ? formatDateLocal(new Date(p.created_at)) : startDate;
+      const joinedDate = group.firstAssignedAt ? formatDateLocal(new Date(group.firstAssignedAt)) : startDate;
       const alpaStart = joinedDate > startDate ? joinedDate : startDate;
       const alpaEnd = getCompletedEndDate(endDate);
       const recordedDates = new Set(
@@ -190,10 +264,12 @@ export default function RekapPklPage() {
       const percentage = total > 0 ? Math.round(((counts.hadir + counts.terlambat) / total) * 100) : 0;
 
       return {
-        studentId: p.student_id,
-        nis: p.students?.nis || "-",
-        name: p.students?.name || "-",
-        className: resolveClassName(p.students?.classes),
+        studentId,
+        nis: group.student?.nis || "-",
+        name: group.student?.name || "-",
+        classId: group.student?.class_id || "",
+        className: resolveClassName(group.student?.classes),
+        workplaces: Array.from(group.workplaces).sort((a, b) => a.localeCompare(b, "id")),
         ...counts,
         total,
         percentage,
@@ -213,12 +289,13 @@ export default function RekapPklPage() {
   const filteredRows = useMemo(() => {
     const tokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return rows.filter((r) => {
+      if (selectedClass !== "all" && r.classId !== selectedClass) return false;
       if (statusFilter !== "all" && (r[statusFilter as keyof RecapRow] as number) === 0) return false;
       if (!tokens.length) return true;
-      const hay = `${r.name} ${r.nis}`.toLowerCase();
+      const hay = `${r.name} ${r.nis} ${r.workplaces.join(" ")}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
     });
-  }, [rows, search, statusFilter]);
+  }, [rows, search, selectedClass, statusFilter]);
 
   const totals = useMemo(() => {
     return filteredRows.reduce(
@@ -252,6 +329,7 @@ export default function RekapPklPage() {
         NIS: r.nis,
         Nama: r.name,
         Kelas: r.className,
+        "Keterangan Tempat PKL": r.workplaces.join(", "),
         Hadir: r.hadir,
         Terlambat: r.terlambat,
         Sakit: r.sakit,
@@ -284,16 +362,16 @@ export default function RekapPklPage() {
           <div>
             <h1 className="font-heading text-2xl font-bold text-foreground">Rekap Presensi PKL</h1>
             <p className="text-sm text-muted-foreground">
-              {rows.length} siswa bimbingan · {startDate} s.d. {endDate}
+              {rows.length} siswa PKL · {startDate} s.d. {endDate}
             </p>
           </div>
         </div>
         <DashboardNavigationLink
-          href="/guru/presensi?tab=pkl"
+          href="/admin/students"
           className="px-4 py-2.5 rounded-xl bg-muted text-muted-foreground text-sm font-bold cursor-pointer flex items-center gap-2 hover:bg-muted/70"
         >
           <ArrowLeft className="h-4 w-4" />
-          Kembali ke Presensi PKL
+          Kembali ke Data Siswa
         </DashboardNavigationLink>
       </div>
 
@@ -317,6 +395,19 @@ export default function RekapPklPage() {
               onChange={(e) => setEndDate(e.target.value)}
               className="clay-input h-11 px-4 rounded-xl w-full sm:w-44 outline-none"
             />
+          </div>
+          <div className="space-y-2">
+            <label className="text-sm font-bold text-foreground">Kelas</label>
+            <select
+              value={selectedClass}
+              onChange={(e) => setSelectedClass(e.target.value)}
+              className="clay-input h-11 px-4 rounded-xl w-full sm:w-44 outline-none cursor-pointer"
+            >
+              <option value="all">Semua Kelas</option>
+              {classes.map((classOption) => (
+                <option key={classOption.id} value={classOption.id}>{classOption.name}</option>
+              ))}
+            </select>
           </div>
           <div className="space-y-2">
             <label className="text-sm font-bold text-foreground">Status</label>
@@ -379,12 +470,12 @@ export default function RekapPklPage() {
       <div className="clay-card overflow-hidden">
         <div className="px-6 py-4 border-b border-border/50 flex items-center gap-2">
           <Briefcase className="h-5 w-5 text-primary" />
-          <h2 className="font-heading font-bold text-foreground">Rekap per Siswa Bimbingan</h2>
+          <h2 className="font-heading font-bold text-foreground">Rekap per Siswa PKL</h2>
         </div>
 
         {loading ? (
           <div className="p-5">
-            <SkeletonTable rows={8} cols={7} />
+            <SkeletonTable rows={8} cols={11} />
           </div>
         ) : (
           <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
@@ -394,6 +485,7 @@ export default function RekapPklPage() {
                   <th className="px-4 py-3 text-center text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">NIS</th>
                   <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase">Nama</th>
                   <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">Kelas</th>
+                  <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase">Keterangan Tempat PKL</th>
                   {STATUS_META.map((s) => (
                     <th key={s.key} className="px-3 py-3 text-center text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">{s.label}</th>
                   ))}
@@ -410,6 +502,7 @@ export default function RekapPklPage() {
                     <td className="px-4 py-3 font-mono text-sm whitespace-nowrap">{row.nis}</td>
                     <td className="px-4 py-3 font-medium">{row.name}</td>
                     <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">{row.className || "-"}</td>
+                    <td className="px-4 py-3 text-sm text-muted-foreground">{row.workplaces.join(", ")}</td>
                     <td className="px-3 py-3 text-center text-sm">{row.hadir}</td>
                     <td className="px-3 py-3 text-center text-sm">{row.terlambat}</td>
                     <td className="px-3 py-3 text-center text-sm">{row.sakit}</td>
@@ -434,9 +527,9 @@ export default function RekapPklPage() {
 
                 {filteredRows.length === 0 && (
                   <tr>
-                    <td colSpan={10} className="text-center py-10 text-muted-foreground">
+                    <td colSpan={11} className="text-center py-10 text-muted-foreground">
                       {rows.length === 0
-                        ? "Belum ada siswa bimbingan PKL. Tambahkan siswa di tab PKL halaman Presensi."
+                        ? "Belum ada siswa yang terdaftar PKL."
                         : "Tidak ada data yang cocok dengan filter."}
                     </td>
                   </tr>
@@ -461,6 +554,7 @@ export default function RekapPklPage() {
               <p className="text-sm text-muted-foreground mt-1">
                 <span className="font-bold text-foreground">{detailStudent.name}</span> · {detailStudent.nis}
                 {detailStudent.className ? ` · ${detailStudent.className}` : ""}
+                {detailStudent.workplaces.length > 0 ? ` · ${detailStudent.workplaces.join(", ")}` : ""}
               </p>
             )}
 
@@ -470,6 +564,7 @@ export default function RekapPklPage() {
                   <tr className="border-b border-border/50">
                     <th className="px-3 py-2 text-left text-[11px] font-bold text-muted-foreground uppercase">Tanggal</th>
                     <th className="px-3 py-2 text-center text-[11px] font-bold text-muted-foreground uppercase">Status</th>
+                    <th className="px-3 py-2 text-left text-[11px] font-bold text-muted-foreground uppercase">Keterangan</th>
                     <th className="px-3 py-2 text-center text-[11px] font-bold text-muted-foreground uppercase">Masuk</th>
                     <th className="px-3 py-2 text-center text-[11px] font-bold text-muted-foreground uppercase">Pulang</th>
                     <th className="px-3 py-2 text-center text-[11px] font-bold text-muted-foreground uppercase">Lokasi</th>
@@ -481,6 +576,9 @@ export default function RekapPklPage() {
                       <td className="px-3 py-2 text-sm whitespace-nowrap">{record.date}</td>
                       <td className="px-3 py-2 text-center text-sm whitespace-nowrap">
                         {statusLabel(record.masuk_status)}
+                      </td>
+                      <td className="px-3 py-2 text-sm text-muted-foreground">
+                        {getAttendanceReason(record.log)}
                       </td>
                       <td className="px-3 py-2 text-center text-sm whitespace-nowrap">
                         {record.masuk_time ? formatTime(record.masuk_time) : "-"}
@@ -506,7 +604,7 @@ export default function RekapPklPage() {
                   ))}
                   {detailRecords.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="text-center py-8 text-sm text-muted-foreground">
+                      <td colSpan={6} className="text-center py-8 text-sm text-muted-foreground">
                         Belum ada presensi pada rentang tanggal ini.
                       </td>
                     </tr>

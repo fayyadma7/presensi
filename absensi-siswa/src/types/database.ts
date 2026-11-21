@@ -264,18 +264,21 @@ export type Database = {
           id: string
           student_id: string
           teacher_id: string
+          workplace: string
         }
         Insert: {
           created_at?: string | null
           id?: string
           student_id: string
           teacher_id: string
+          workplace?: string
         }
         Update: {
           created_at?: string | null
           id?: string
           student_id?: string
           teacher_id?: string
+          workplace?: string
         }
         Relationships: [
           {

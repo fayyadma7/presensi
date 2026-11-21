@@ -18,7 +18,6 @@ import { getCurrentPosition } from "@/lib/geofencing";
 import { getDeviceFingerprint } from "@/lib/device";
 import { formatDateLocal } from "@/lib/helpers";
 import { toast } from "sonner";
-import DashboardNavigationLink from "@/components/DashboardNavigationLink";
 import dynamic from "next/dynamic";
 
 const Dialog = dynamic(() => import("@/components/ui/dialog").then((m) => m.Dialog), { ssr: false });
@@ -32,6 +31,7 @@ interface PklStudent {
   nis: string;
   name: string;
   className: string;
+  workplace: string;
 }
 
 interface StudentOption {
@@ -48,6 +48,67 @@ interface PklAttendanceRecord {
   location_lat: number | null;
   location_lng: number | null;
 }
+
+const PKL_WORKPLACE_GROUPS = [
+  {
+    name: "Apotek",
+    workplaces: [
+      "Apotek Biomedika",
+      "Apotek Seven Farmasi",
+      "Apotek Alvaris",
+      "Apotek Kencana 24",
+      "Apotek Mandiri",
+      "Apotek Saras Farma",
+      "Apotek Keluarga Sehat",
+      "Apotek Aflah",
+      "Apotek Rahma Farma",
+      "Apotek Wasilah Farma",
+      "Apotek Sahabat Farma",
+      "Apotek Adwiya Farma",
+      "Apotek Nan Farma 2",
+      "Apotek Bangkit Farma",
+      "Apotek Nan Farma 1",
+      "Apotek Mini Seven Pharmacy",
+      "Apotek Shafira Farma",
+      "Apotek Bambu Salam",
+      "Apotek Wirasana",
+      "Apotek Tobong",
+    ],
+  },
+  {
+    name: "Rumah Sakit dan Puskesmas",
+    workplaces: [
+      "RS Goeteng",
+      "RSU PKU Muhammadiyah Purbalingga",
+      "Puskesmas Kalikajar",
+      "RS DKT (Purwokerto Utara)",
+      "RSU PKU Muhammadiyah Banjarnegara",
+      "Puskesmas Kemangkon",
+      "RSUD Sudirman Kebumen",
+      "RSU PKU Muhammadiyah Gombong",
+      "RSU PKU Muhammadiyah Sruweng",
+      "RSUD Cilacap",
+      "RS Siaga Medika",
+    ],
+  },
+  {
+    name: "Bank dan Lembaga Keuangan Syariah - LPBS",
+    workplaces: [
+      "BPRS Buana Mitra Perwira",
+      "BSI KCP Purbalingga Soekarno Hatta",
+      "Bank Muamalat KCP Purbalingga",
+      "BSI KCP Purbalingga Sudirman",
+      "BTM Purbalingga",
+      "BTM Purbalingga Kantor Cabang Pengadegan",
+      "BTM Purbalingga Kantor Cabang Kutasari",
+      "BMT Al Barokah",
+      "BTM Perkasa Kutasari",
+      "BTM Perkasa Purbalingga",
+      "BMT Buana Nawa Kartika",
+      "BSI KCP Banyumas Sokaraja",
+    ],
+  },
+] as const;
 
 const STATUS_VARIANTS: Record<string, string> = {
   hadir: "bg-success/10 text-success border-2 border-success/20",
@@ -106,6 +167,7 @@ export function PklAttendanceTab() {
   const [allStudents, setAllStudents] = useState<StudentOption[]>([]);
   const [addSearch, setAddSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedWorkplace, setSelectedWorkplace] = useState("");
   const [removeTarget, setRemoveTarget] = useState<PklStudent | null>(null);
   const [removing, setRemoving] = useState(false);
 
@@ -115,7 +177,7 @@ export function PklAttendanceTab() {
 
     const { data, error } = await supabase
       .from("pkl_students")
-      .select("id, student_id, students!inner(id, nis, name, status, classes(name))")
+      .select("id, student_id, workplace, students!inner(id, nis, name, status, classes(name))")
       .eq("teacher_id", userId)
       .order("created_at", { ascending: true });
 
@@ -130,6 +192,7 @@ export function PklAttendanceTab() {
     const mapped: PklStudent[] = (data || []).map((row: {
       id: string;
       student_id: string;
+      workplace: string;
       students: { id: string; nis: string; name: string; classes: unknown } | null;
     }) => ({
       pklId: row.id,
@@ -137,6 +200,7 @@ export function PklAttendanceTab() {
       nis: row.students?.nis || "-",
       name: row.students?.name || "-",
       className: resolveClassName(row.students?.classes),
+      workplace: row.workplace,
     }));
 
     mapped.sort((a, b) => a.name.localeCompare(b.name, "id"));
@@ -258,6 +322,7 @@ export function PklAttendanceTab() {
     setAddOpen(true);
     setAddSearch("");
     setSelectedIds([]);
+    setSelectedWorkplace("");
     if (allStudents.length > 0) return;
 
     setAddLoading(true);
@@ -283,7 +348,10 @@ export function PklAttendanceTab() {
     setAddLoading(false);
   }
 
-  const existingStudentIds = useMemo(() => new Set(rows.map((r) => r.studentId)), [rows]);
+  const existingStudentIds = useMemo(
+    () => new Set(rows.filter((r) => r.workplace === selectedWorkplace).map((r) => r.studentId)),
+    [rows, selectedWorkplace]
+  );
 
   const addCandidates = useMemo(() => {
     const tokens = addSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -297,11 +365,11 @@ export function PklAttendanceTab() {
   }, [allStudents, addSearch]);
 
   async function submitAdd() {
-    if (!userId || selectedIds.length === 0) return;
+    if (!userId || !selectedWorkplace || selectedIds.length === 0) return;
     setAddSaving(true);
     const payload = selectedIds
       .filter((id) => !existingStudentIds.has(id))
-      .map((id) => ({ teacher_id: userId, student_id: id }));
+      .map((id) => ({ teacher_id: userId, student_id: id, workplace: selectedWorkplace }));
 
     if (payload.length === 0) {
       setAddSaving(false);
@@ -311,13 +379,13 @@ export function PklAttendanceTab() {
 
     const { error } = await supabase
       .from("pkl_students")
-      .upsert(payload, { onConflict: "teacher_id,student_id", ignoreDuplicates: true });
+      .upsert(payload, { onConflict: "teacher_id,student_id,workplace", ignoreDuplicates: true });
 
     if (error) {
       console.error("Add PKL students error:", error);
       toast.error("Gagal menambahkan siswa bimbingan.");
     } else {
-      toast.success(`${payload.length} siswa ditambahkan ke bimbingan PKL.`);
+      toast.success(`${payload.length} siswa ditambahkan ke ${selectedWorkplace}.`);
       setAddOpen(false);
       await fetchRows();
     }
@@ -337,7 +405,7 @@ export function PklAttendanceTab() {
       console.error("Remove PKL student error:", error);
       toast.error("Gagal mengeluarkan siswa dari bimbingan.");
     } else {
-      toast.success(`${removeTarget.name} dikeluarkan dari bimbingan PKL.`);
+      toast.success(`${removeTarget.name} dikeluarkan dari ${removeTarget.workplace}.`);
       setRemoveTarget(null);
       await fetchRows();
     }
@@ -352,6 +420,30 @@ export function PklAttendanceTab() {
       return tokens.every((t) => hay.includes(t));
     });
   }, [rows, search]);
+
+  const workplaceSections = useMemo(() => {
+    const workplaceNames = PKL_WORKPLACE_GROUPS.flatMap((group) => group.workplaces);
+    const workplaceNameSet = new Set<string>(workplaceNames);
+    const sections = workplaceNames
+      .map((workplace) => ({
+        workplace,
+        students: filteredRows.filter((student) => student.workplace === workplace),
+      }))
+      .filter((section) => section.students.length > 0);
+    const otherWorkplaces = Array.from(new Set(
+      filteredRows
+        .map((student) => student.workplace)
+        .filter((workplace) => !workplaceNameSet.has(workplace))
+    ));
+
+    return [
+      ...sections,
+      ...otherWorkplaces.map((workplace) => ({
+        workplace,
+        students: filteredRows.filter((student) => student.workplace === workplace),
+      })),
+    ];
+  }, [filteredRows]);
 
   const todayLabel = new Date().toLocaleDateString("id-ID", {
     weekday: "long",
@@ -398,13 +490,6 @@ export function PklAttendanceTab() {
           </select>
         </div>
 
-        <DashboardNavigationLink
-          href="/guru/rekap-pkl"
-          className="clay-button-accent w-full sm:w-auto px-4 py-2.5 text-white text-sm font-bold rounded-xl cursor-pointer inline-flex items-center justify-center gap-2"
-        >
-          <ListChecks className="h-4 w-4" />
-          Rekap PKL
-        </DashboardNavigationLink>
       </div>
 
       {/* Student list */}
@@ -450,29 +535,66 @@ export function PklAttendanceTab() {
           </div>
         </div>
 
-        <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
-          <table className="w-full">
-            <thead className="sticky top-0 bg-white z-10">
-              <tr className="border-b border-border/50">
-                <th className="px-4 py-3 text-center text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">NIS</th>
-                <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase">Nama</th>
-                <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">Kelas</th>
-                <th className="px-4 py-3 text-center text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">Status</th>
-                <th className="px-4 py-3 text-center text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">Lokasi</th>
-                <th className="px-4 py-3 text-center text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading && (
-                <tr>
-                  <td colSpan={6} className="py-10 text-center text-muted-foreground">
-                    <Loader2 className="h-5 w-5 animate-spin inline-block mr-2" />
-                    Memuat siswa bimbingan...
-                  </td>
-                </tr>
-              )}
+        <div className="space-y-4 p-4">
+          {loading && (
+            <div className="py-10 text-center text-muted-foreground">
+              <Loader2 className="h-5 w-5 animate-spin inline-block mr-2" />
+              Memuat siswa bimbingan...
+            </div>
+          )}
 
-              {!loading && filteredRows.map((student) => {
+          {!loading && filteredRows.length === 0 && (
+            <div className="text-center py-10 text-muted-foreground">
+              {rows.length === 0 ? (
+                <div className="flex flex-col items-center gap-3">
+                  <Briefcase className="h-8 w-8 text-muted-foreground/60" />
+                  <p>Belum ada siswa bimbingan PKL.</p>
+                  <button
+                    type="button"
+                    onClick={openAddDialog}
+                    className="clay-button px-4 py-2 text-white text-xs font-bold rounded-xl cursor-pointer flex items-center gap-2"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    Tambah Siswa Bimbingan
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-3">
+                  <p>Tidak ada siswa yang cocok dengan pencarian ini</p>
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-bold cursor-pointer"
+                  >
+                    Reset pencarian
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!loading && workplaceSections.map((section) => (
+            <section key={section.workplace} className="overflow-hidden rounded-xl border border-border/60">
+              <h3 className="px-4 py-3 font-heading font-bold text-foreground bg-primary/5 border-b border-border/50">
+                {section.workplace}
+                <span className="ml-2 text-xs font-normal text-muted-foreground">
+                  {section.students.length} siswa
+                </span>
+              </h3>
+              <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+                <table className="w-full">
+                  <thead className="sticky top-0 bg-white z-10">
+                    <tr className="border-b border-border/50">
+                      <th className="px-4 py-3 text-center text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">NIS</th>
+                      <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase">Nama</th>
+                      <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">Kelas</th>
+                      <th className="px-4 py-3 text-center text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">Status</th>
+                      <th className="px-4 py-3 text-center text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">Lokasi</th>
+                      <th className="px-4 py-3 text-center text-xs font-bold text-muted-foreground uppercase whitespace-nowrap">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+              {section.students.map((student) => {
                 const berangkatStatus = berangkatMap[student.studentId];
                 const pulangStatus = pulangMap[student.studentId];
                 const location = locationMap[student.studentId];
@@ -572,8 +694,8 @@ export function PklAttendanceTab() {
                         <button
                           type="button"
                           onClick={() => setRemoveTarget(student)}
-                          title="Keluarkan dari bimbingan"
-                          aria-label={`Keluarkan ${student.name} dari bimbingan`}
+                          title="Keluarkan dari tempat PKL"
+                          aria-label={`Keluarkan ${student.name} dari ${student.workplace}`}
                           className="ml-1 w-7 h-7 rounded-xl flex items-center justify-center text-destructive/70 hover:bg-destructive/10 hover:text-destructive cursor-pointer clay-transition"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -583,40 +705,11 @@ export function PklAttendanceTab() {
                   </tr>
                 );
               })}
-
-              {!loading && filteredRows.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="text-center py-10 text-muted-foreground">
-                    {rows.length === 0 ? (
-                      <div className="flex flex-col items-center gap-3">
-                        <Briefcase className="h-8 w-8 text-muted-foreground/60" />
-                        <p>Belum ada siswa bimbingan PKL.</p>
-                        <button
-                          type="button"
-                          onClick={openAddDialog}
-                          className="clay-button px-4 py-2 text-white text-xs font-bold rounded-xl cursor-pointer flex items-center gap-2"
-                        >
-                          <UserPlus className="h-3.5 w-3.5" />
-                          Tambah Siswa Bimbingan
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-center gap-3">
-                        <p>Tidak ada siswa yang cocok dengan pencarian ini</p>
-                        <button
-                          type="button"
-                          onClick={() => setSearch("")}
-                          className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-bold cursor-pointer"
-                        >
-                          Reset pencarian
-                        </button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          ))}
         </div>
       </div>
 
@@ -625,16 +718,43 @@ export function PklAttendanceTab() {
         <DialogContent className="sm:max-w-[560px] clay-card border-0 p-0">
           <div className="p-5">
             <DialogHeader>
-              <DialogTitle className="font-heading text-lg font-bold">Tambah Siswa Bimbingan PKL</DialogTitle>
+              <DialogTitle className="font-heading text-lg font-bold">Tambah Siswa PKL</DialogTitle>
             </DialogHeader>
 
-            <div className="mt-3 relative">
+            <label className="block mt-4 text-sm font-bold text-foreground" htmlFor="pkl-workplace">
+              Tempat PKL
+            </label>
+            <select
+              id="pkl-workplace"
+              value={selectedWorkplace}
+              onChange={(event) => {
+                setSelectedWorkplace(event.target.value);
+                setSelectedIds([]);
+              }}
+              className="clay-input mt-2 h-11 w-full px-3 rounded-xl outline-none cursor-pointer"
+            >
+              <option value="">Pilih tempat PKL</option>
+              {PKL_WORKPLACE_GROUPS.map((group) => (
+                <optgroup key={group.name} label={group.name}>
+                  {group.workplaces.map((workplace) => (
+                    <option key={workplace} value={workplace}>{workplace}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+
+            <label className="block mt-4 text-sm font-bold text-foreground" htmlFor="pkl-student-search">
+              Pilih siswa
+            </label>
+            <div className="mt-2 relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
               <input
+                id="pkl-student-search"
                 value={addSearch}
                 onChange={(e) => setAddSearch(e.target.value)}
                 placeholder="Cari nama / NIS siswa..."
-                className="clay-input w-full h-10 pl-10 pr-4 rounded-xl text-sm outline-none"
+                disabled={!selectedWorkplace}
+                className="clay-input w-full h-10 pl-10 pr-4 rounded-xl text-sm outline-none disabled:opacity-50"
               />
             </div>
 
@@ -646,7 +766,13 @@ export function PklAttendanceTab() {
                 </div>
               )}
 
-              {!addLoading && addCandidates.map((student) => {
+              {!selectedWorkplace && (
+                <div className="py-8 text-center text-sm text-muted-foreground">
+                  Pilih tempat PKL terlebih dahulu.
+                </div>
+              )}
+
+              {!addLoading && selectedWorkplace && addCandidates.map((student) => {
                 const already = existingStudentIds.has(student.id);
                 const isSelected = selectedIds.includes(student.id);
                 return (
@@ -683,13 +809,13 @@ export function PklAttendanceTab() {
                       </span>
                     </span>
                     {already && (
-                      <span className="text-[10px] font-bold text-muted-foreground whitespace-nowrap">Sudah ditambahkan</span>
+                      <span className="text-[10px] font-bold text-muted-foreground whitespace-nowrap">Sudah di tempat ini</span>
                     )}
                   </button>
                 );
               })}
 
-              {!addLoading && addCandidates.length === 0 && (
+              {!addLoading && selectedWorkplace && addCandidates.length === 0 && (
                 <div className="py-8 text-center text-sm text-muted-foreground">
                   Tidak ada siswa yang cocok.
                 </div>
@@ -709,7 +835,7 @@ export function PklAttendanceTab() {
                 <button
                   type="button"
                   onClick={submitAdd}
-                  disabled={addSaving || selectedIds.length === 0}
+                  disabled={addSaving || !selectedWorkplace || selectedIds.length === 0}
                   className="clay-button px-4 py-2 text-white text-sm font-bold rounded-xl cursor-pointer flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {addSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
@@ -726,10 +852,10 @@ export function PklAttendanceTab() {
         <DialogContent className="sm:max-w-[400px] clay-card border-0 p-0">
           <div className="p-6">
             <DialogHeader>
-              <DialogTitle className="font-heading text-lg font-bold">Keluarkan dari Bimbingan?</DialogTitle>
+              <DialogTitle className="font-heading text-lg font-bold">Keluarkan dari Tempat PKL?</DialogTitle>
             </DialogHeader>
             <p className="text-sm text-muted-foreground mt-2">
-              <span className="font-bold text-foreground">{removeTarget?.name}</span> ({removeTarget?.nis}) akan dikeluarkan dari daftar siswa bimbingan PKL Anda. Riwayat presensi PKL yang sudah tercatat tidak dihapus.
+              <span className="font-bold text-foreground">{removeTarget?.name}</span> ({removeTarget?.nis}) akan dikeluarkan dari <span className="font-bold text-foreground">{removeTarget?.workplace}</span>. Riwayat presensi PKL yang sudah tercatat tidak dihapus.
             </p>
             <div className="flex gap-2 justify-end mt-5">
               <button
