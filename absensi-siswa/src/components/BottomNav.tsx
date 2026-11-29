@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Home, ClipboardCheck, User, LogOut, Loader2, Users, Settings, GraduationCap, type LucideIcon } from "lucide-react";
+import { Home, ClipboardCheck, User, LogOut, Loader2, Users, Settings, GraduationCap, Briefcase, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/helpers";
 import { useNavigationTransition } from "@/contexts/NavigationContext";
 
@@ -42,6 +42,7 @@ const bottomNavItems: BottomNavItem[] = [
   { type: "link", href: "/admin/settings", label: "Pengaturan", icon: Settings, roles: ["admin"], waliOnly: false },
   { type: "link", href: "/guru/profil", label: "Profil", icon: User, roles: ["guru"], waliOnly: false },
   { type: "link", href: "/tenaga-kependidikan/presensi", label: "Presensi", icon: ClipboardCheck, roles: ["tenaga_kependidikan"], waliOnly: false },
+  { type: "link", href: "/tenaga-kependidikan/pkl", label: "PKL", icon: Briefcase, roles: ["tenaga_kependidikan"], waliOnly: false },
   { type: "link", href: "/tenaga-kependidikan/profil", label: "Profil", icon: User, roles: ["tenaga_kependidikan"], waliOnly: false },
   { type: "link", href: "/siswa/profil", label: "Profil", icon: User, roles: ["siswa"], waliOnly: false },
 ];
