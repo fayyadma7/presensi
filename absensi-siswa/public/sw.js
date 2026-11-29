@@ -1,4 +1,4 @@
-const CACHE_NAME = "presensi-pwa-v3";
+const CACHE_NAME = "presensi-pwa-v4";
 
 const PRECACHE_URLS = [
   "/icons/icon-192.png",
@@ -91,8 +91,8 @@ self.addEventListener("fetch", (event) => {
       url.pathname === "/apple-icon.png")
   ) {
     event.respondWith(
-      caches.match(request).then((cached) => {
-        const fetchPromise = fetch(request)
+      caches.match(request).then((cached) =>
+        fetch(request)
           .then((response) => {
             if (response && response.ok) {
               const copy = response.clone();
@@ -103,9 +103,8 @@ self.addEventListener("fetch", (event) => {
             }
             return response;
           })
-          .catch(() => cached);
-        return cached || fetchPromise;
-      })
+          .catch(() => cached)
+      )
     );
   }
 });

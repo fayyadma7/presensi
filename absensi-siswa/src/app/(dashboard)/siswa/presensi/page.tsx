@@ -268,7 +268,8 @@ export default function SiswaPresensiPage() {
 
   // PKL hanya untuk kelas XII. GPS wajib aktif, tetapi tidak harus di area sekolah.
   const isPklStudent = (studentInfo?.className || "").trim().toUpperCase().startsWith("XII");
-  const showStudentPklActions = false;
+  const showDailyStudentActions = studentInfo !== null && !isPklStudent;
+  const showStudentPklActions = isPklStudent;
   const isWeekendDay = isWeekend(formatDateLocal(new Date()));
   const pklGpsReady = gpsStatus === "valid" && cachedPosition !== null;
   const hasPklEntry = !!pklToday?.masuk_status;
@@ -746,7 +747,9 @@ export default function SiswaPresensiPage() {
         <div className="bg-white rounded-2xl shadow-sm p-6">
           <div className="flex items-center gap-2 mb-4">
             <Clock className="h-5 w-5 text-indigo-600" />
-            <h2 className="font-bold text-gray-900">Presensi Hari Ini</h2>
+            <h2 className="font-bold text-gray-900">
+              {isPklStudent ? "Presensi PKL Hari Ini" : "Presensi Hari Ini"}
+            </h2>
           </div>
 
           {/* Status PKL hari ini (khusus kelas XII) */}
@@ -779,7 +782,7 @@ export default function SiswaPresensiPage() {
             </div>
           )}
 
-          {todayRecord ? (
+          {!isPklStudent && todayRecord ? (
             <div className="mb-4 p-4 bg-gray-50 rounded-2xl">
               <div className="flex flex-wrap gap-4 text-sm">
                 {todayRecord.masuk_status && (
@@ -821,13 +824,15 @@ export default function SiswaPresensiPage() {
                 )}
               </div>
             </div>
-          ) : (
+          ) : !isPklStudent ? (
             <div className="mb-4 p-4 bg-gray-50 rounded-2xl text-center">
               <p className="text-gray-500 text-sm">Presensi harian belum tercatat hari ini</p>
             </div>
-          )}
+          ) : null}
 
           <div className="flex flex-wrap gap-3">
+            {showDailyStudentActions && (
+              <>
             {/* Presensi Masuk */}
             {isMasukTime && !todayRecord?.masuk_status && (
               <button
@@ -954,6 +959,8 @@ export default function SiswaPresensiPage() {
                 Sudah Presensi {currentStatus === "sakit" ? "Sakit" : "Izin"}
               </button>
             )}
+              </>
+            )}
 
             {/* Presensi PKL (khusus kelas XII) — GPS wajib, tanpa cek area sekolah */}
             {isPklStudent && showStudentPklActions && !hasPklEntry && (
@@ -1033,7 +1040,7 @@ export default function SiswaPresensiPage() {
             )}
           </div>
 
-          {!isMasukTime && !isPulangTime && !hasAnyAttendance && !hasPklEntry && (
+          {showDailyStudentActions && !isMasukTime && !isPulangTime && !hasAnyAttendance && !hasPklEntry && (
             <p className="mt-3 text-sm text-amber-600 flex items-center gap-2">
               <AlertCircle className="h-4 w-4" />
               {timeDisabled ? timeDisabledReason : (timeWindow.message || "Di luar jam presensi masuk/pulang. Sakit/Izin tetap bisa dicatat.")}
