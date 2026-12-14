@@ -5,6 +5,8 @@ import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   Briefcase,
+  ChevronLeft,
+  ChevronRight,
   CheckCircle,
   Link2,
   ListChecks,
@@ -16,7 +18,7 @@ import {
 } from "lucide-react";
 import { getCurrentPosition } from "@/lib/geofencing";
 import { getDeviceFingerprint } from "@/lib/device";
-import { formatDateLocal } from "@/lib/helpers";
+import { formatDateLocal, formatTime } from "@/lib/helpers";
 import { toast } from "sonner";
 import dynamic from "next/dynamic";
 
@@ -48,6 +50,16 @@ interface PklAttendanceRecord {
   location_lat: number | null;
   location_lng: number | null;
 }
+
+interface PklHistoryRecord {
+  date: string;
+  masuk_status: string | null;
+  pulang_status: string | null;
+  masuk_time: string | null;
+  pulang_time: string | null;
+}
+
+const HISTORY_PAGE_SIZE = 10;
 
 const PKL_WORKPLACE_GROUPS = [
   {
@@ -170,6 +182,71 @@ export function PklAttendanceTab() {
   const [selectedWorkplace, setSelectedWorkplace] = useState("");
   const [removeTarget, setRemoveTarget] = useState<PklStudent | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [historyStudent, setHistoryStudent] = useState<PklStudent | null>(null);
+  const [historyRecords, setHistoryRecords] = useState<PklHistoryRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyReloadKey, setHistoryReloadKey] = useState(0);
+
+  useEffect(() => {
+    if (!historyStudent) return;
+    let cancelled = false;
+    const student = historyStudent;
+    const from = (historyPage - 1) * HISTORY_PAGE_SIZE;
+
+    async function fetchHistory() {
+      const { data, count, error } = await supabase
+        .from("pkl_attendance")
+        .select("date, masuk_status, pulang_status, masuk_time, pulang_time", { count: "exact" })
+        .eq("student_id", student.studentId)
+        .order("date", { ascending: false })
+        .range(from, from + HISTORY_PAGE_SIZE - 1);
+
+      if (cancelled) return;
+
+      if (error) {
+        console.error("Fetch PKL student history error:", error);
+        setHistoryError(true);
+        setHistoryTotal(0);
+        toast.error("Gagal memuat riwayat presensi PKL.");
+      } else {
+        setHistoryRecords((data || []) as PklHistoryRecord[]);
+        setHistoryTotal(count || 0);
+      }
+      setHistoryLoading(false);
+    }
+
+    void fetchHistory();
+    return () => { cancelled = true; };
+  }, [historyStudent, historyPage, historyReloadKey, supabase]);
+
+  function openStudentHistory(student: PklStudent) {
+    setHistoryLoading(true);
+    setHistoryError(false);
+    setHistoryRecords([]);
+    setHistoryStudent(student);
+    setHistoryPage(1);
+    setHistoryTotal(0);
+    setHistoryReloadKey(0);
+  }
+
+  function closeStudentHistory() {
+    setHistoryStudent(null);
+    setHistoryRecords([]);
+    setHistoryPage(1);
+    setHistoryTotal(0);
+    setHistoryError(false);
+    setHistoryLoading(false);
+  }
+
+  function changeHistoryPage(page: number) {
+    setHistoryLoading(true);
+    setHistoryError(false);
+    setHistoryRecords([]);
+    setHistoryPage(page);
+  }
 
   const fetchRows = useCallback(async () => {
     if (!userId) return;
@@ -634,7 +711,16 @@ export function PklAttendanceTab() {
                 return (
                   <tr key={student.pklId} className="border-b border-border/50 last:border-0 hover:bg-muted/30 transition-colors duration-150">
                     <td className="px-4 py-3 font-mono text-sm whitespace-nowrap">{student.nis}</td>
-                    <td className="px-4 py-3 font-medium">{student.name}</td>
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => openStudentHistory(student)}
+                        aria-label={`Lihat riwayat presensi PKL ${student.name}`}
+                        className="text-left font-medium text-foreground hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
+                      >
+                        {student.name}
+                      </button>
+                    </td>
                     <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">{student.className || "-"}</td>
                     <td className="px-4 py-3">
                       <span className={`clay-badge px-2 py-0.5 text-xs font-bold whitespace-nowrap ${badgeClass}`}>
@@ -875,6 +961,124 @@ export function PklAttendanceTab() {
                 Keluarkan
               </button>
             </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!historyStudent}
+        onOpenChange={(open) => { if (!open) closeStudentHistory(); }}
+      >
+        <DialogContent className="sm:max-w-[720px] clay-card border-0 p-0">
+          <div className="min-w-0 p-5">
+            <DialogHeader>
+              <DialogTitle className="font-heading text-lg font-bold">Riwayat Presensi PKL</DialogTitle>
+            </DialogHeader>
+            {historyStudent && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                <span className="font-bold text-foreground">{historyStudent.name}</span>
+                {" · "}{historyStudent.nis}
+                {historyStudent.className ? ` · ${historyStudent.className}` : ""}
+              </p>
+            )}
+
+            <div className="mt-4 max-h-[55vh] overflow-x-auto overflow-y-auto rounded-xl border border-border/60">
+              <table className="w-full">
+                <thead className="sticky top-0 bg-white">
+                  <tr className="border-b border-border/50">
+                    <th className="px-3 py-2 text-left text-xs font-bold text-muted-foreground">Tanggal</th>
+                    <th className="px-3 py-2 text-center text-xs font-bold text-muted-foreground">Status</th>
+                    <th className="px-3 py-2 text-center text-xs font-bold text-muted-foreground">Masuk</th>
+                    <th className="px-3 py-2 text-center text-xs font-bold text-muted-foreground">Pulang</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyLoading ? (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
+                        <Loader2 className="mr-2 inline-block h-4 w-4 animate-spin" />
+                        Memuat riwayat presensi...
+                      </td>
+                    </tr>
+                  ) : historyError ? (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-sm text-destructive">
+                        Gagal memuat riwayat presensi.
+                        {historyStudent && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHistoryLoading(true);
+                              setHistoryError(false);
+                              setHistoryReloadKey((key) => key + 1);
+                            }}
+                            className="ml-2 font-bold underline cursor-pointer"
+                          >
+                            Coba lagi
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ) : historyRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
+                        Belum ada riwayat presensi PKL.
+                      </td>
+                    </tr>
+                  ) : (
+                    historyRecords.map((record) => (
+                      <tr key={`${record.date}-${record.masuk_time || ""}`} className="border-b border-border/50 last:border-0">
+                        <td className="whitespace-nowrap px-3 py-2 text-sm">{record.date}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-center text-sm">
+                          {record.masuk_status
+                            ? STATUS_LABELS[record.masuk_status] || record.masuk_status
+                            : "Belum presensi"}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-center text-sm">
+                          {record.masuk_time ? formatTime(record.masuk_time) : "-"}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-center text-sm">
+                          {record.pulang_status
+                            ? `${STATUS_LABELS[record.pulang_status] || record.pulang_status}${record.pulang_time ? ` · ${formatTime(record.pulang_time)}` : ""}`
+                            : "-"}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {!historyLoading && !historyError && historyTotal > 0 && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground" aria-live="polite">
+                  Menampilkan {(historyPage - 1) * HISTORY_PAGE_SIZE + 1}–{Math.min(historyPage * HISTORY_PAGE_SIZE, historyTotal)} dari {historyTotal} riwayat
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => changeHistoryPage(historyPage - 1)}
+                    disabled={historyPage === 1}
+                    aria-label="Halaman riwayat sebelumnya"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="text-sm font-medium">
+                    Halaman {historyPage} dari {Math.ceil(historyTotal / HISTORY_PAGE_SIZE)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => changeHistoryPage(historyPage + 1)}
+                    disabled={historyPage >= Math.ceil(historyTotal / HISTORY_PAGE_SIZE)}
+                    aria-label="Halaman riwayat berikutnya"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>

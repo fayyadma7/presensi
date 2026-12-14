@@ -61,6 +61,11 @@ interface PklAttendanceRow {
   log: unknown;
 }
 
+interface DailyAttendanceRecord {
+  student_id: string;
+  masuk_status: string;
+}
+
 interface RecapRow {
   studentId: string;
   nis: string;
@@ -325,18 +330,47 @@ export default function RekapPklPage() {
   async function exportExcel() {
     setExporting(true);
     try {
+      const dailyAttendance: DailyAttendanceRecord[] = [];
+      const pageSize = 1000;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase
+          .from("attendance")
+          .select("student_id, masuk_status")
+          .gte("date", startDate)
+          .lte("date", endDate)
+          .in("student_id", filteredRows.map((row) => row.studentId))
+          .order("date", { ascending: true })
+          .order("student_id", { ascending: true })
+          .range(offset, offset + pageSize - 1);
+
+        if (error) throw error;
+        dailyAttendance.push(...(data || []));
+        if (!data || data.length < pageSize) break;
+      }
+
+      const dailyAttendanceCounts = new Map<string, number>();
+      dailyAttendance.forEach((record: DailyAttendanceRecord) => {
+        if (record.masuk_status !== "hadir" && record.masuk_status !== "terlambat") return;
+        dailyAttendanceCounts.set(
+          record.student_id,
+          (dailyAttendanceCounts.get(record.student_id) || 0) + 1
+        );
+      });
+
       const data = filteredRows.map((r) => ({
         NIS: r.nis,
         Nama: r.name,
         Kelas: r.className,
         "Keterangan Tempat PKL": r.workplaces.join(", "),
-        Hadir: r.hadir,
-        Terlambat: r.terlambat,
-        Sakit: r.sakit,
-        Izin: r.izin,
-        Libur: r.libur,
-        Alpa: r.alpa,
-        "Kehadiran (%)": r.percentage,
+        "Total Kehadiran Harian": dailyAttendanceCounts.get(r.studentId) || 0,
+        "Total Kehadiran PKL": r.hadir + r.terlambat,
+        "Hadir PKL": r.hadir,
+        "Terlambat PKL": r.terlambat,
+        "Sakit PKL": r.sakit,
+        "Izin PKL": r.izin,
+        "Libur PKL": r.libur,
+        "Alpa PKL": r.alpa,
+        "Kehadiran PKL (%)": r.percentage,
       }));
 
       const worksheet = XLSX.utils.json_to_sheet(data);
