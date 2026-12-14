@@ -39,6 +39,31 @@ type StudentAttendanceRecord = {
   masuk_status: string | null;
 };
 
+type AttendanceRecapRecord = StudentAttendanceRecord & {
+  late_status: string | null;
+};
+
+type AttendanceDetailRecord = AttendanceRecapRecord & {
+  notes: string | null;
+};
+
+const ATTENDANCE_PAGE_SIZE = 1000;
+
+async function fetchAllPages<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>
+): Promise<T[]> {
+  const rows: T[] = [];
+
+  for (let from = 0; ; from += ATTENDANCE_PAGE_SIZE) {
+    const { data, error } = await fetchPage(from, from + ATTENDANCE_PAGE_SIZE - 1);
+    if (error) throw error;
+
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < ATTENDANCE_PAGE_SIZE) return rows;
+  }
+}
+
 function getCompletedSchoolDays(startDate: string, endDate: string, holidays: string[]) {
   const today = formatDateLocal();
   const yesterday = new Date(`${today}T00:00:00`);
@@ -209,105 +234,108 @@ export default function AdminPresensiSiswaPage() {
 
   async function fetchRecap() {
     setLoading(true);
+    try {
+      let query = supabase
+        .from("students")
+        .select("id, nis, name, class_id, classes!inner(name)")
+        .eq("status", "active");
 
-    let query = supabase
-      .from("students")
-      .select("id, nis, name, class_id, classes!inner(name)")
-      .eq("status", "active");
-
-    if (selectedClass !== "all") {
-      query = query.eq("class_id", selectedClass);
-    }
-
-    const { data: studentsData } = await query.order("nis");
-
-    if (!studentsData || studentsData.length === 0) {
-      setRecapData([]);
-      setLoading(false);
-      return;
-    }
-
-    const studentIds = studentsData.map((s: { id: string }) => s.id);
-    if (studentIds.length === 0) {
-      setRecapData([]);
-      setLoading(false);
-      return;
-    }
-
-    const { data: attData } = await supabase
-      .from("attendance")
-      .select("student_id, date, masuk_status, late_status")
-      .gte("date", startDate)
-      .lte("date", endDate)
-      .in("student_id", studentIds);
-
-    const countMap: Record<string, Record<string, number>> = {};
-    attData?.forEach((a: { student_id: string; masuk_status: string | null; late_status: string | null }) => {
-      if (!countMap[a.student_id]) {
-        countMap[a.student_id] = { hadir: 0, terlambat: 0, sakit: 0, izin: 0, dispen: 0, alpa: 0 };
+      if (selectedClass !== "all") {
+        query = query.eq("class_id", selectedClass);
       }
-      if (a.masuk_status === 'hadir') {
-        countMap[a.student_id].hadir++;
-        if (a.late_status === 'terlambat') countMap[a.student_id].terlambat++;
-      } else if (a.masuk_status === 'sakit') countMap[a.student_id].sakit++;
-      else if (a.masuk_status === 'izin') countMap[a.student_id].izin++;
-      else if (a.masuk_status === 'dispen') countMap[a.student_id].dispen++;
-      else if (a.masuk_status === 'alpa') countMap[a.student_id].alpa++;
-    });
 
-    const classIdMap: Record<string, string> = {};
-    for (const cls of classes) {
-      classIdMap[cls.id] = cls.name;
-    }
+      const { data: studentsData, error: studentsError } = await query.order("nis");
+      if (studentsError) throw studentsError;
 
-    const recap: RecapData[] = studentsData.map(
-      (s: {
-        id: string;
-        nis: string;
-        name: string;
-        class_id?: string;
-        classes: unknown;
-      }) => {
-        const counts = countMap[s.id] || {
-          hadir: 0,
-          terlambat: 0,
-          sakit: 0,
-          izin: 0,
-          dispen: 0,
-          alpa: 0,
-        };
-
-        const studentRecords = (attData || []).filter((a: StudentAttendanceRecord) => a.student_id === s.id);
-        const calculatedAlpa = getStudentAlpaCount(studentRecords, startDate, endDate, holidays);
-
-        let resolvedClass = "";
-        if (Array.isArray(s.classes) && s.classes.length > 0) {
-          resolvedClass = (s.classes[0] as { name: string })?.name || "";
-        } else if (
-          s.classes &&
-          typeof s.classes === "object" &&
-          "name" in (s.classes as object)
-        ) {
-          resolvedClass = (s.classes as { name: string }).name || "";
-        }
-        if (!resolvedClass && s.class_id && classIdMap[s.class_id]) {
-          resolvedClass = classIdMap[s.class_id];
-        }
-
-        return {
-          student_id: s.id,
-          nis: s.nis,
-          name: s.name,
-          className: resolvedClass,
-          ...counts,
-          alpa: calculatedAlpa,
-          hasRecord: (attData || []).some((a: StudentAttendanceRecord) => a.student_id === s.id),
-        };
+      if (!studentsData || studentsData.length === 0) {
+        setRecapData([]);
+        return;
       }
-    );
 
-    setRecapData(recap);
-    setLoading(false);
+      const studentIds = studentsData.map((s: { id: string }) => s.id);
+      const attData = await fetchAllPages<AttendanceRecapRecord>((from, to) => supabase
+        .from("attendance")
+        .select("student_id, date, masuk_status, late_status")
+        .gte("date", startDate)
+        .lte("date", endDate)
+        .in("student_id", studentIds)
+        .order("date", { ascending: true })
+        .order("student_id", { ascending: true })
+        .range(from, to));
+
+      const countMap: Record<string, Record<string, number>> = {};
+      attData.forEach((a: { student_id: string; masuk_status: string | null; late_status: string | null }) => {
+        if (!countMap[a.student_id]) {
+          countMap[a.student_id] = { hadir: 0, terlambat: 0, sakit: 0, izin: 0, dispen: 0, alpa: 0 };
+        }
+        if (a.masuk_status === 'hadir') {
+          countMap[a.student_id].hadir++;
+          if (a.late_status === 'terlambat') countMap[a.student_id].terlambat++;
+        } else if (a.masuk_status === 'sakit') countMap[a.student_id].sakit++;
+        else if (a.masuk_status === 'izin') countMap[a.student_id].izin++;
+        else if (a.masuk_status === 'dispen') countMap[a.student_id].dispen++;
+        else if (a.masuk_status === 'alpa') countMap[a.student_id].alpa++;
+      });
+
+      const classIdMap: Record<string, string> = {};
+      for (const cls of classes) {
+        classIdMap[cls.id] = cls.name;
+      }
+
+      const recap: RecapData[] = studentsData.map(
+        (s: {
+          id: string;
+          nis: string;
+          name: string;
+          class_id?: string;
+          classes: unknown;
+        }) => {
+          const counts = countMap[s.id] || {
+            hadir: 0,
+            terlambat: 0,
+            sakit: 0,
+            izin: 0,
+            dispen: 0,
+            alpa: 0,
+          };
+
+          const studentRecords = attData.filter((a: StudentAttendanceRecord) => a.student_id === s.id);
+          const calculatedAlpa = getStudentAlpaCount(studentRecords, startDate, endDate, holidays);
+
+          let resolvedClass = "";
+          if (Array.isArray(s.classes) && s.classes.length > 0) {
+            resolvedClass = (s.classes[0] as { name: string })?.name || "";
+          } else if (
+            s.classes &&
+            typeof s.classes === "object" &&
+            "name" in (s.classes as object)
+          ) {
+            resolvedClass = (s.classes as { name: string }).name || "";
+          }
+          if (!resolvedClass && s.class_id && classIdMap[s.class_id]) {
+            resolvedClass = classIdMap[s.class_id];
+          }
+
+          return {
+            student_id: s.id,
+            nis: s.nis,
+            name: s.name,
+            className: resolvedClass,
+            ...counts,
+            alpa: calculatedAlpa,
+            hasRecord: attData.some((a: StudentAttendanceRecord) => a.student_id === s.id),
+          };
+        }
+      );
+
+      setRecapData(recap);
+    } catch (error) {
+      console.error("Gagal memuat rekap presensi:", error);
+      setRecapData([]);
+      toast.error("Gagal memuat rekap presensi. Coba lagi.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -432,13 +460,15 @@ export default function AdminPresensiSiswaPage() {
       const studentIds = filteredRecap.map((r) => r.student_id);
       if (studentIds.length === 0) { setExporting(false); return; }
 
-      const { data: attDetail } = await supabase
+      const attDetail = await fetchAllPages<AttendanceDetailRecord>((from, to) => supabase
         .from("attendance")
         .select("student_id, date, masuk_status, late_status, notes")
         .gte("date", startDate)
         .lte("date", endDate)
         .in("student_id", studentIds)
-        .order("date");
+        .order("date", { ascending: true })
+        .order("student_id", { ascending: true })
+        .range(from, to));
 
       const countMap: Record<string, Record<string, number>> = {};
       const notesMap: Record<string, string[]> = {};
@@ -527,7 +557,8 @@ export default function AdminPresensiSiswaPage() {
       XLSX.utils.book_append_sheet(wb, ws, "Rekap Filter");
       XLSX.writeFile(wb, `rekap-presensi-${startDate}-sd-${endDate}.xlsx`);
       toast.success("File rekap berhasil diunduh!");
-    } catch {
+    } catch (error) {
+      console.error("Gagal mengekspor rekap presensi:", error);
       toast.error("Gagal mengekspor file. Coba lagi.");
     } finally {
       setExporting(false);
@@ -555,13 +586,15 @@ export default function AdminPresensiSiswaPage() {
         return;
       }
 
-      const { data: attDetail } = await supabase
+      const attDetail = await fetchAllPages<AttendanceDetailRecord>((from, to) => supabase
         .from("attendance")
         .select("student_id, date, masuk_status, late_status, notes")
         .gte("date", rangeStart)
         .lte("date", rangeEnd)
         .in("student_id", studentIds)
-        .order("date");
+        .order("date", { ascending: true })
+        .order("student_id", { ascending: true })
+        .range(from, to));
 
       const monthCounts: Record<string, Record<string, { hadir: number; terlambat: number; sakit: number; izin: number; dispen: number; alpa: number }>> = {};
       const monthNotes: Record<string, Record<string, string[]>> = {};
@@ -745,7 +778,8 @@ export default function AdminPresensiSiswaPage() {
 
       XLSX.writeFile(wb, `rekap-presensi-${MONTHS[monthFrom]}-${yearFrom}-sd-${MONTHS[monthTo]}-${yearTo}.xlsx`);
       toast.success("File rekap bulanan berhasil diunduh!");
-    } catch {
+    } catch (error) {
+      console.error("Gagal mengekspor rekap presensi bulanan:", error);
       toast.error("Gagal mengekspor file. Coba lagi.");
     } finally {
       setExporting(false);
